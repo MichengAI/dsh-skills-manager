@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.6] - 2026-11-29
+
+### DeepSeek Harness 0.2.3-alpha.3 Host Compatibility
+
+- **DeepSeek Harness 0.2.3-alpha.3 host support**: verified and aligned compatibility with official host `0.2.3-alpha.3` (supporting `0.2.2-rc.1` through `0.2.3-alpha.3`), ensuring stable skill management across the latest Web and Desktop host runtimes.
+- **Compatibility matrix and runtime verification**: updated published host compatibility documentation and strengthened automated compatibility and Node.js runtime checks across supported environments.
+
 ## [1.5.5] - 2026-11-24
 
 ### DeepSeek Harness 0.2.3 Host Compatibility and UI Localization
