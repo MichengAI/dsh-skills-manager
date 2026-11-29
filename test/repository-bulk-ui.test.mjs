@@ -1,8 +1,11 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
+
+afterEach(() => { globalThis.sessionStorage?.clear?.(); });
 import assert from 'node:assert/strict';
 import { createRepositoryUI, repositoryLocales } from '../src/repository-ui.ts';
 
 function harness(skills, { locale = 'en', owner = 'o', name = 'repo' } = {}) {
+  globalThis.sessionStorage?.clear?.();
   let values = [], deps = [], effects = [], cleanup = [], cursor = 0, ui;
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter(x => x != null && typeof x !== 'boolean') }),
@@ -27,7 +30,7 @@ function harness(skills, { locale = 'en', owner = 'o', name = 'repo' } = {}) {
   const find = f => all().find(f);
   const byText = s => find(n => n.type===Button && n.children.includes(s));
   const search=()=>find(n=>n.type===Input && n.props['aria-label']===t('repo.search'));
-  return {settle,render,find,all,byText,search,calls,t, setHandler:fn=>handler=fn, setInstalled:fn=>installed=fn, setRepos:fn=>reposSnapshot=fn, unmount:()=>cleanup.forEach(f=>f?.())};
+  return {settle,render,find,all,byText,search,calls,t, setHandler:fn=>handler=fn, setInstalled:fn=>installed=fn, setRepos:fn=>reposSnapshot=fn, unmount:()=>{ cleanup.forEach(f=>f?.()); globalThis.sessionStorage?.clear?.(); }};
 }
 const skill = name => ({path:name,name,description:name,status:'available',installedRoot:null});
 const copySkill = name => ({...skill(name),status:'installed',installations:[{installedRoot:'dsh',tracked:true,canUninstall:true,canRollback:true}]});
@@ -231,11 +234,18 @@ test('batch error codes have localized messages', () => {
 
 test('clearing the repository list drops the selection instead of keeping stale keys', async () => {
   const store = new Map();
-  globalThis.sessionStorage = {
-    getItem: key => (store.has(key) ? store.get(key) : null),
-    setItem: (key, value) => { store.set(key, String(value)); },
-    removeItem: key => { store.delete(key); },
-  };
+  const previousSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    value: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: key => { store.delete(key); },
+      clear: () => { store.clear(); },
+    },
+    configurable: true,
+    writable: true,
+    enumerable: true,
+  });
   try {
     const h = harness([skill('alpha')]); await h.settle();
     await selectAll(h);
@@ -250,7 +260,10 @@ test('clearing the repository list drops the selection instead of keeping stale 
     await h.settle();
     assert.equal(h.byText('Install 1'), undefined, '选择必须随仓库清空而消失');
     assert.deepEqual(stored(), {}, '持久化的陈旧选择也要清空');
-  } finally { delete globalThis.sessionStorage; }
+  } finally {
+    if (previousSessionStorage) Object.defineProperty(globalThis, 'sessionStorage', previousSessionStorage);
+    else delete globalThis.sessionStorage;
+  }
 });
 
 test('retry reports when the failed items can no longer be retried', async () => {

@@ -1,8 +1,11 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
+
+afterEach(() => { globalThis.sessionStorage?.clear?.(); });
 import assert from 'node:assert/strict';
 import { createRepositoryUI, repositoryLocales } from '../src/repository-ui.ts';
 
 function uiHarness(skills, { locale = 'zh', owner = 'google', name = 'skills' } = {}) {
+  globalThis.sessionStorage?.clear?.();
   let values = [], deps = [], effects = [], cleanup = [], cursor = 0, ui;
   const react = {
     createElement: (type, props, ...children) => ({
@@ -98,7 +101,7 @@ function uiHarness(skills, { locale = 'zh', owner = 'google', name = 'skills' } 
     calls,
     t,
     setHandler: fn => (handler = fn),
-    unmount: () => cleanup.forEach(f => f?.())
+    unmount: () => { cleanup.forEach(f => f?.()); globalThis.sessionStorage?.clear?.(); }
   };
 }
 

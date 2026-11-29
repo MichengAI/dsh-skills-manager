@@ -63,6 +63,7 @@ for (const [name, range] of Object.entries(manifest.peerDependencies)) {
   if (name.startsWith("@deepseek-ai/dsh-")) assert.equal(range, peerRange, name);
 }
 assert.equal(manifest.devDependencies["@deepseek-ai/cordis"], "4.2.0-alpha.2");
+assert.equal(manifest.devDependencies["@deepseek-ai/schemastery"], "3.20.0-alpha.2");
 for (const [name, version] of Object.entries(manifest.devDependencies)) {
   if (name.startsWith("@deepseek-ai/dsh-")) assert.equal(version, developmentHost, name);
 }
