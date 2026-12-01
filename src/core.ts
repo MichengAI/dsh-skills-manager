@@ -1481,13 +1481,11 @@ export async function browseDirectories(inputPath: string) {
   try {
     const items = await fs.readdir(canonical, { withFileTypes: true });
     for (const item of items) {
-      // 目录链接不在浏览器中展开，避免选择器在不知情时跨越到另一棵目录树。
-      if (!item.isDirectory() || item.isSymbolicLink()) continue;
-      // Dirent 来自一次目录快照；再用 lstat 校验当前条目，既收紧 TOCTOU 窗口，
-      // 也明确排除 Windows junction 等重解析目录。
+      // 目录选择器允许指向真实目录的符号链接或 Windows junction，自动过滤断链与文件链接。
+      if (!item.isDirectory() && !item.isSymbolicLink()) continue;
       const childPath = join(canonical, item.name);
-      const childStat = await lstatOrNull(childPath);
-      if (!childStat || !childStat.isDirectory() || childStat.isSymbolicLink())
+      const childStat = await statOrNull(childPath);
+      if (!childStat || !childStat.isDirectory())
         continue;
       if (entries.length >= MAX_BROWSE_ENTRIES) {
         truncated = true;
@@ -1601,12 +1599,15 @@ function writableRootDefinition(root: RootInput) {
   return definition;
 }
 
-/** 用户级安装目标及 Shared Agent 普通写入均禁止祖先目录链接。 */
+/** 用户级写入及安装目标允许追到真实目录的软链/junction；断链、循环或非目录链接拒绝。 */
 async function checkedUserRootAncestors(definition: SkillRoot): Promise<SkillRoot | OperationError> {
   for (let path = resolve(definition.path); ; path = dirname(path)) {
     const st = await lstatOrNull(path);
-    if (st && (!st.isDirectory() || st.isSymbolicLink()))
-      return { ok: false, error: `技能目录不安全，拒绝写入: ${path}`, code: "error.root.unsafe", params: { path } };
+    if (st) {
+      const targetStat = await statOrNull(path);
+      if (!targetStat || !targetStat.isDirectory())
+        return { ok: false, error: `技能目录不安全，拒绝写入: ${path}`, code: "error.root.unsafe", params: { path } };
+    }
     if (dirname(path) === path) break;
   }
   return definition;
@@ -1751,6 +1752,30 @@ async function lstatOrNull(path: string) {
   } catch {
     return null;
   }
+}
+
+async function statOrNull(path: string) {
+  try {
+    return await fs.stat(path);
+  } catch {
+    return null;
+  }
+}
+
+function allowsLinkedUserRoot(root: RootInput, definition: SkillRoot | null, directory: string) {
+  if (definition?.key === "dsh" || definition?.kind === "preset") return true;
+  if (typeof root === "string" && resolve(directory) === resolve(dshRootPath())) return true;
+  return false;
+}
+
+async function isAccessibleSkillRootDirectory(root: RootInput, definition: SkillRoot | null, directory: string) {
+  const rootPath = resolve(directory);
+  if (allowsLinkedUserRoot(root, definition, directory)) {
+    const st = await statOrNull(rootPath);
+    return !!(st && st.isDirectory());
+  }
+  const rootStat = await lstatOrNull(rootPath);
+  return !!(rootStat && rootStat.isDirectory() && !rootStat.isSymbolicLink());
 }
 
 /** 名称只允许一个普通路径段；不把既有技能名称限制为 kebab-case。 */
@@ -2054,8 +2079,7 @@ export async function resolveEntry(root: RootInput, name: string): Promise<Disco
     const bundlePath = entryPath(directory, name);
     if (bundlePath === null) return null;
     const rootPath = resolve(directory);
-    const rootStat = await lstatOrNull(rootPath);
-    if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink())
+    if (!(await isAccessibleSkillRootDirectory(root, definition, directory)))
       return null;
     const rootReal = await resolvedPath(rootPath);
     const linked = await linkedDirectoryBundle(directory, name);
@@ -2215,8 +2239,7 @@ export async function scanEntries(root: RootInput, options: {metadataOnly?: bool
     return { ...discovered, entries };
   }
   const directory = definition ? definition.path : root as string;
-  const rootStat = await lstatOrNull(resolve(directory));
-  if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink())
+  if (!(await isAccessibleSkillRootDirectory(root, definition, directory)))
     return { exists: false, entries: [] };
   let items;
   try {
@@ -3595,10 +3618,8 @@ export async function permanentlyDeleteTrash(id: string, log?: Log) {
 
 /** 分析来源：单 skill 目录 / 单 .md 文件 / 批量目录。 */
 async function analyzeSource(source: string): Promise<SourceAnalysis> {
-  let st;
-  try {
-    st = await fs.lstat(source);
-  } catch {
+  const lst = await lstatOrNull(source);
+  if (!lst) {
     return {
       kind: "none",
       error: `路径不存在: ${source}`,
@@ -3606,33 +3627,42 @@ async function analyzeSource(source: string): Promise<SourceAnalysis> {
       params: { path: source },
     };
   }
-  if (st.isSymbolicLink())
+  let st;
+  try {
+    st = await fs.stat(source);
+  } catch {
     return {
       kind: "none",
-      error: `不支持包含符号链接的 skill 来源: ${source}`,
-      code: "error.source.symlink",
+      error: lst.isSymbolicLink()
+        ? `技能来源包含无效或循环符号链接: ${source}`
+        : `路径不存在: ${source}`,
+      code: lst.isSymbolicLink() ? "error.source.symlink" : "error.source.notFound",
       params: { path: source },
     };
+  }
   if (st.isDirectory()) {
     const sk = join(source, "SKILL.md");
-    const skSt = await lstatOrNull(sk);
-    // 预检与实际导入口径一致：SKILL.md 本身是链接时直接拒绝，避免 dry-run 通过、正式导入才失败。
-    if (skSt && skSt.isSymbolicLink())
-      return {
-        kind: "none",
-        error: `不支持包含符号链接的 skill 来源: ${sk}`,
-        code: "error.source.symlink",
-        params: { path: sk },
-      };
-    if (skSt && skSt.isFile()) {
-      return {
-        kind: "single",
-        rawName: basename(source),
-        kebab: toKebab(basename(source)),
-        source,
-        isDir: true,
-        skillFile: sk,
-      };
+    const skLst = await lstatOrNull(sk);
+    if (skLst) {
+      const skSt = await statOrNull(sk);
+      if (!skSt) {
+        return {
+          kind: "none",
+          error: `技能来源包含无效或循环符号链接: ${sk}`,
+          code: "error.source.symlink",
+          params: { path: sk },
+        };
+      }
+      if (skSt.isFile()) {
+        return {
+          kind: "single",
+          rawName: basename(source),
+          kebab: toKebab(basename(source)),
+          source,
+          isDir: true,
+          skillFile: sk,
+        };
+      }
     }
     return { kind: "batch", rawName: basename(source), source, isDir: true };
   }
@@ -3670,37 +3700,43 @@ async function collectCandidates(dir: string): Promise<ImportCandidate[]> {
   const items = await fs.readdir(dir, { withFileTypes: true });
   const out = [];
   for (const it of items) {
-    if (it.isSymbolicLink())
-      throw codedError(
-        `不支持包含符号链接的 skill 来源: ${join(dir, it.name)}`,
-        "error.source.symlink",
-        { path: join(dir, it.name) },
-      );
-    if (it.isDirectory()) {
-      const sk = join(dir, it.name, "SKILL.md");
-      // lstatOrNull 吞掉 IO 异常（返回 null 即跳过）；symlink 必须抛出，不能被“跳过”逻辑掩盖。
-      const st = await lstatOrNull(sk);
-      if (st && st.isSymbolicLink())
-        throw codedError(
-          `不支持包含符号链接的 skill 来源: ${sk}`,
-          "error.source.symlink",
-          { path: sk },
-        );
-      if (st && st.isFile()) {
+    const itemPath = join(dir, it.name);
+    const st = await statOrNull(itemPath);
+    if (!st) {
+      // 保留失效 .md 软链候选，交由 preflightCandidates 逐条报错而不阻断其它有效项。
+      if (
+        it.isSymbolicLink() &&
+        it.name.toLowerCase().endsWith(".md") &&
+        it.name.toLowerCase() !== "skill.md"
+      ) {
         out.push({
-          source: join(dir, it.name),
+          source: itemPath,
+          kebab: toKebab(it.name.slice(0, -3)),
+          rawName: it.name.slice(0, -3),
+          isDir: false,
+        });
+      }
+      continue;
+    }
+    if (st.isDirectory()) {
+      const sk = join(itemPath, "SKILL.md");
+      const skLst = await lstatOrNull(sk);
+      const skSt = skLst ? await statOrNull(sk) : null;
+      if (skSt?.isFile() || skLst?.isSymbolicLink()) {
+        out.push({
+          source: itemPath,
           kebab: toKebab(it.name),
           rawName: it.name,
           isDir: true,
         });
       }
     } else if (
-      it.isFile() &&
+      st.isFile() &&
       it.name.toLowerCase().endsWith(".md") &&
       it.name.toLowerCase() !== "skill.md"
     ) {
       out.push({
-        source: join(dir, it.name),
+        source: itemPath,
         kebab: toKebab(it.name.slice(0, -3)),
         rawName: it.name.slice(0, -3),
         isDir: false,
@@ -3710,9 +3746,11 @@ async function collectCandidates(dir: string): Promise<ImportCandidate[]> {
   return out;
 }
 
-/** 导入内容不接受符号链接，避免把目标目录外的内容带入技能目录。 */
-async function assertNoSymbolicLinks(source: string) {
-  const pending = [{ path: source, depth: 0 }];
+/** 允许指向真实目录/文件的来源软链，但拒绝断链、循环引用、非常规文件与超深目录。 */
+async function validateImportSourceTree(source: string) {
+  const pending: { path: string; depth: number; ancestors: Set<string> }[] = [
+    { path: source, depth: 0, ancestors: new Set<string>() },
+  ];
   while (pending.length) {
     const current = pending.pop()!;
     if (current.depth > MAX_SOURCE_DEPTH)
@@ -3721,24 +3759,74 @@ async function assertNoSymbolicLinks(source: string) {
         "error.source.tooDeep",
         { depth: MAX_SOURCE_DEPTH, path: source },
       );
-    const st = await fs.lstat(current.path);
-    if (st.isSymbolicLink())
+    let st;
+    try {
+      st = await fs.stat(current.path);
+    } catch {
+      const lst = await lstatOrNull(current.path);
+      if (lst?.isSymbolicLink()) {
+        throw codedError(
+          `技能来源包含无效或循环符号链接: ${current.path}`,
+          "error.source.symlink",
+          { path: current.path },
+        );
+      }
       throw codedError(
-        `不支持包含符号链接的 skill 来源: ${current.path}`,
+        `路径不存在或不可读: ${current.path}`,
+        "error.source.notFound",
+        { path: current.path },
+      );
+    }
+    if (st.isFile()) continue;
+    if (!st.isDirectory()) {
+      throw codedError(
+        `技能来源包含无效或循环符号链接: ${current.path}`,
         "error.source.symlink",
         { path: current.path },
       );
-    if (!st.isDirectory()) continue;
+    }
+    const realDir = pathIdentity(await fs.realpath(current.path));
+    if (current.ancestors.has(realDir)) {
+      throw codedError(
+        `技能来源包含无效或循环符号链接: ${current.path}`,
+        "error.source.symlink",
+        { path: current.path },
+      );
+    }
+    const nextAncestors = new Set(current.ancestors).add(realDir);
     const items = await fs.readdir(current.path, { withFileTypes: true });
     for (const item of items) {
-      const path = join(current.path, item.name);
+      pending.push({
+        path: join(current.path, item.name),
+        depth: current.depth + 1,
+        ancestors: nextAncestors,
+      });
+    }
+  }
+}
+
+/** 确保复制进暂存目录的产物均为普通文件/目录，不包含遗留符号链接。 */
+async function assertNoSymbolicLinksInStage(stageRoot: string) {
+  const pending = [stageRoot];
+  while (pending.length) {
+    const current = pending.pop()!;
+    const st = await fs.lstat(current);
+    if (st.isSymbolicLink())
+      throw codedError(
+        `技能来源包含无效或循环符号链接: ${current}`,
+        "error.source.symlink",
+        { path: current },
+      );
+    if (!st.isDirectory()) continue;
+    for (const item of await fs.readdir(current, { withFileTypes: true })) {
+      const child = join(current, item.name);
       if (item.isSymbolicLink())
         throw codedError(
-          `不支持包含符号链接的 skill 来源: ${path}`,
+          `技能来源包含无效或循环符号链接: ${child}`,
           "error.source.symlink",
-          { path },
+          { path: child },
         );
-      if (item.isDirectory()) pending.push({ path, depth: current.depth + 1 });
+      if (item.isDirectory()) pending.push(child);
     }
   }
 }
@@ -3750,14 +3838,14 @@ function temporaryPath(target: string, kind: string) {
   );
 }
 
-/** dry-run 预检执行与正式导入相同的符号链接/深度检查，预检失败即结论，不再进入覆盖确认。
+/** dry-run 预检执行与正式导入相同的有效性/深度检查，预检失败即结论，不再进入覆盖确认。
  *  预检与实导之间来源被替换的竞态仍由实导阶段的复制后校验兜底。 */
 async function preflightCandidates(pending: ImportPending[], conflicts: ImportConflict[], failed: ImportFailure[]) {
   for (const group of [pending, conflicts]) {
     for (let i = group.length - 1; i >= 0; i--) {
       const candidate = group[i];
       try {
-        await assertNoSymbolicLinks(candidate.source);
+        await validateImportSourceTree(candidate.source);
       } catch (caught) { const error = caught as CodedError;
         failed.push(
           attachCode(
@@ -3774,15 +3862,15 @@ async function preflightCandidates(pending: ImportPending[], conflicts: ImportCo
   }
 }
 
-/** 先复制到同目录临时路径，复制失败时不触碰现有技能。 */
+/** 先解引用复制到同目录临时路径，使落盘技能自包含且复制失败时不触碰现有技能。 */
 async function copyToTemporary(source: string, target: string, isDir: boolean) {
   const temp = temporaryPath(target, "stage");
   try {
-    await assertNoSymbolicLinks(source);
+    await validateImportSourceTree(source);
     if (isDir)
-      await fs.cp(source, temp, { recursive: true, dereference: false });
+      await fs.cp(source, temp, { recursive: true, dereference: true });
     else await fs.copyFile(source, temp);
-    await assertNoSymbolicLinks(temp);
+    await assertNoSymbolicLinksInStage(temp);
     return temp;
   } catch (caught) { const error = caught as CodedError;
     await fs.rm(temp, { recursive: true, force: true }).catch(() => undefined);

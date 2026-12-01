@@ -954,7 +954,7 @@ eq(
     params: { path: "C:\\project\\.dsh\\skills" },
     error: "不安全目录",
   }),
-  "The project skill directory is unsafe, so the write was refused: C:\\project\\.dsh\\skills",
+  "The skill directory is unsafe, so the write was refused: C:\\project\\.dsh\\skills",
   "translateError explains linked project-root write rejection",
 );
 eq(

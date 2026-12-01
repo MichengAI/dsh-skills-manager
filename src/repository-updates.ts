@@ -71,10 +71,20 @@ function failure(message: string, code = "error.repo.invalid") { return Object.a
 function safePath(path: string) {
   if (typeof path !== "string" || !path || path.length > 512 || path.split("/").length > 64 || path.split("/").some(p => !p || p === "." || p === ".." || /[\\:<>"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) throw failure("技能文件路径无效");
 }
-async function safeDirectory(root: string) {
+async function safeDirectory(root: string, allowLeafSymlink = false) {
   for (let p = root; ; p = dirname(p)) {
-    const info = await fs.lstat(p);
-    if (info.isSymbolicLink() || !info.isDirectory()) throw failure("技能或备份目录包含链接");
+    let info;
+    if (p === root && !allowLeafSymlink) {
+      info = await fs.lstat(p);
+      if (info.isSymbolicLink() || !info.isDirectory()) throw failure("技能或备份目录包含链接");
+    } else {
+      try {
+        info = await fs.stat(p);
+      } catch {
+        throw failure("技能或备份目录包含链接");
+      }
+      if (!info.isDirectory()) throw failure("技能或备份目录包含链接");
+    }
     if (dirname(p) === p) break;
   }
 }
@@ -138,7 +148,7 @@ export function createRepositoryUpdater({ read, write, repository, download, ser
     if (plan.localModified && input.overwrite !== true) throw failure("存在本地修改，请确认备份后替换", "error.repo.modified");
     const { data, record, target, entries } = plan;
     const backupRoot = join(managerHomePath(), "repository-backups");
-    await fs.mkdir(backupRoot, { recursive: true }); await safeDirectory(backupRoot);
+    await fs.mkdir(backupRoot, { recursive: true }); await safeDirectory(backupRoot, true);
     const key = randomUUID(), backup = join(backupRoot, key), stage = join(backupRoot, randomUUID());
     await fs.mkdir(stage);
     let moved = false, replaced = false, recoveryFailed = false;

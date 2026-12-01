@@ -152,8 +152,9 @@ export function createRepositoryManager({
   };
   async function read(): Promise<RepositoryState> {
     try {
-      const homeInfo = await fs.lstat(managerHomePath());
-      if (homeInfo.isSymbolicLink() || !homeInfo.isDirectory()) throw failure("仓库状态目录不安全");
+      const homeLstat = await fs.lstat(managerHomePath());
+      const homeInfo = homeLstat.isSymbolicLink() ? await fs.stat(managerHomePath()).catch(() => null) : homeLstat;
+      if (!homeInfo || !homeInfo.isDirectory()) throw failure("仓库状态目录不安全");
       const info = await fs.lstat(file);
       if (info.isSymbolicLink() || !info.isFile() || info.size > STATE_READ_LIMIT) throw failure("仓库状态文件不安全");
       const value: unknown = JSON.parse(await fs.readFile(file, "utf8"));
@@ -186,7 +187,7 @@ export function createRepositoryManager({
     const commitBytes = deleteCommit ? Buffer.byteLength(JSON.stringify(deleteCommit, null, indent), "utf8") : Infinity;
     if (bytes > STATE_READ_LIMIT || bytes > STATE_LIMIT && !(allowShrink && (bytes < currentBytes || deleteCommit && commitBytes < currentBytes))) throw failure("安装来源状态超过 16 MiB。请先清理不需要的回收记录或旧身份，仍有效的安装副本会保留。", "error.repo.capacity");
     await fs.mkdir(managerHomePath(), { recursive: true });
-    if ((await fs.lstat(managerHomePath())).isSymbolicLink()) throw failure("仓库状态目录不能是链接");
+    if (!(await fs.stat(managerHomePath())).isDirectory()) throw failure("仓库状态目录不安全");
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
       await fs.writeFile(temporary, text, { encoding: "utf8", flag: "wx" });
@@ -221,9 +222,11 @@ export function createRepositoryManager({
   }
   async function cacheDirectory() {
     const dir = join(managerHomePath(), "repository-cache");
-    if ((await fs.lstat(managerHomePath())).isSymbolicLink()) throw failure("缓存目录不能是链接");
+    const homeInfo = await fs.stat(managerHomePath()).catch(() => null);
+    if (!homeInfo || !homeInfo.isDirectory()) throw failure("缓存目录不安全");
     await fs.mkdir(dir, { recursive: true });
-    if ((await fs.lstat(dir)).isSymbolicLink()) throw failure("缓存目录不能是链接");
+    const dirInfo = await fs.stat(dir).catch(() => null);
+    if (!dirInfo || !dirInfo.isDirectory()) throw failure("缓存目录不安全");
     return dir;
   }
   async function pruneCache(repo: Repository) {

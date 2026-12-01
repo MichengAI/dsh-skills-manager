@@ -220,12 +220,20 @@ if (process.platform !== "win32") {
   await writeFile(linkTarget, "---\nname: link-target\n---\nbody", "utf8");
   const linkSource = join(reservedSourceRoot, "linked-source.md");
   await symlink(linkTarget, linkSource);
+  const brokenLinkSource = join(reservedSourceRoot, "broken-link-source.md");
+  await symlink(join(reservedSourceRoot, "missing-target.md"), brokenLinkSource);
   const nestedLinkSource = await makeSkill(
     reservedSourceRoot,
     "nested-link",
     "---\nname: nested-link\n---\nbody",
   );
   await symlink(linkTarget, join(nestedLinkSource, "linked-content.md"));
+  const brokenNestedSource = await makeSkill(
+    reservedSourceRoot,
+    "broken-nested-link",
+    "---\nname: broken-nested-link\n---\nbody",
+  );
+  await symlink(join(reservedSourceRoot, "missing-nested.md"), join(brokenNestedSource, "broken.md"));
   const originalDshHome = process.env.DSH_HOME;
   process.env.DSH_HOME = reservedHome;
   try {
@@ -264,34 +272,46 @@ if (process.platform !== "win32") {
       "scan hides entries that cannot be resolved safely",
     );
     const linkedSourceImport = await importSkill(linkSource, null);
+    ok(
+      linkedSourceImport.ok !== false && linkedSourceImport.imported.length === 1,
+      "import follows a valid symbolic-link source and materializes a regular file",
+    );
+    const brokenSourceImport = await importSkill(brokenLinkSource, null);
     eq(
-      linkedSourceImport.code,
+      brokenSourceImport.code,
       "error.source.symlink",
-      "import rejects a symbolic-link source",
+      "import rejects a broken symbolic-link source",
     );
-    const nestedLinkImport = await importSkill(
-      join(nestedLinkSource, "SKILL.md"),
-      null,
-    );
-    eq(
-      nestedLinkImport.failed[0].code,
-      "error.source.symlink",
-      "import rejects a source containing a symbolic link",
-    );
-    // 预检必须与实导同口径：嵌套链接与深度超限在 dry-run 阶段即拒绝，不能等用户确认覆盖后才失败。
     const nestedLinkDry = await importSkill(
       join(nestedLinkSource, "SKILL.md"),
       null,
       { dryRun: true },
     );
     ok(
-      nestedLinkDry.ok === false,
-      "dry-run rejects a source containing a nested symbolic link",
+      nestedLinkDry.ok !== false && nestedLinkDry.pending.length === 1,
+      "dry-run allows a source containing a valid nested symbolic link",
+    );
+    const nestedLinkImport = await importSkill(
+      join(nestedLinkSource, "SKILL.md"),
+      null,
+    );
+    ok(
+      nestedLinkImport.ok !== false && nestedLinkImport.imported.length === 1,
+      "import materializes a source containing a valid nested symbolic link",
+    );
+    const brokenNestedDry = await importSkill(
+      join(brokenNestedSource, "SKILL.md"),
+      null,
+      { dryRun: true },
+    );
+    ok(
+      brokenNestedDry.ok === false,
+      "dry-run rejects a source containing a broken nested symbolic link",
     );
     eq(
-      nestedLinkDry.failed[0].code,
+      brokenNestedDry.failed[0].code,
       "error.source.symlink",
-      "nested-link dry-run carries the symlink code",
+      "broken nested-link dry-run carries the symlink code",
     );
     const mixedBatch = join(reservedSourceRoot, "mixed-batch");
     const taintedSkill = await makeSkill(
@@ -299,7 +319,7 @@ if (process.platform !== "win32") {
       "tainted",
       "---\nname: tainted\n---\nbody",
     );
-    await symlink(linkTarget, join(taintedSkill, "linked.md"));
+    await symlink(join(reservedSourceRoot, "missing-batch.md"), join(taintedSkill, "linked.md"));
     await writeFile(
       join(mixedBatch, "clean.md"),
       "---\nname: clean\n---\nbody",
@@ -318,7 +338,7 @@ if (process.platform !== "win32") {
     eq(
       mixedDry.failed[0].code,
       "error.source.symlink",
-      "mixed dry-run fails the tainted candidate",
+      "mixed dry-run fails the broken-link candidate",
     );
   } finally {
     process.env.DSH_HOME = originalDshHome;
@@ -546,6 +566,8 @@ eq(
 );
 const browseLinkedTarget = join(tmp, "browse-linked-target");
 await mkdir(browseLinkedTarget, { recursive: true });
+const browseBrokenTarget = join(tmp, "browse-broken-target");
+await mkdir(browseBrokenTarget, { recursive: true });
 const browseLinkType = process.platform === "win32" ? "junction" : undefined;
 if (
   await tryLink(
@@ -554,11 +576,20 @@ if (
     browseLinkType,
   )
 ) {
+  await tryLink(
+    browseBrokenTarget,
+    join(browseRoot, "broken-junction"),
+    browseLinkType,
+  );
+  await rm(browseBrokenTarget, { recursive: true, force: true });
+  const listedEntries = (await browseDirectories(browseRoot)).entries;
   ok(
-    !(await browseDirectories(browseRoot)).entries.some(
-      (entry) => entry.name === "junction",
-    ),
-    "browseDirectories excludes directory links and Windows junctions",
+    listedEntries.some((entry) => entry.name === "junction"),
+    "browseDirectories includes directory links pointing to real directories",
+  );
+  ok(
+    !listedEntries.some((entry) => entry.name === "broken-junction"),
+    "browseDirectories excludes broken directory links",
   );
 } else {
   ok(
@@ -2583,7 +2614,7 @@ const dry = await importSkill(join(srcSkill, "SKILL.md"), null, {
 eq(dry.conflicts.length, 1, "import dryRun detects conflict");
 eq(dry.pending.length, 0, "import dryRun pending empty on conflict");
 
-// dry-run 预检与实际导入对符号链接口径一致：SKILL.md 本身是链接时，预检阶段即拒绝。
+// dry-run 预检与实际导入口径一致：指向真实文件的 SKILL.md 软链放行并物化，断链在预检阶段即拒绝。
 const docLinkTarget = join(tmp, "doc-link-target.md");
 await writeFile(docLinkTarget, "---\nname: doc-link\n---\nbody", "utf8");
 const linkedDocSkill = join(tmp, "linked-doc-skill");
@@ -2593,27 +2624,40 @@ if (await tryLink(docLinkTarget, join(linkedDocSkill, "SKILL.md"))) {
     dryRun: true,
   });
   ok(
-    singleDryLink.ok === false,
-    "dry-run rejects a single source whose SKILL.md is a symlink",
+    singleDryLink.ok !== false && singleDryLink.pending.length === 1,
+    "dry-run allows a single source whose SKILL.md is a valid symlink",
+  );
+  const brokenDocTarget = join(tmp, "broken-doc-target.md");
+  await writeFile(brokenDocTarget, "---\nname: broken-doc\n---\nbody", "utf8");
+  const brokenDocSkill = join(tmp, "broken-doc-skill");
+  await mkdir(brokenDocSkill, { recursive: true });
+  await tryLink(brokenDocTarget, join(brokenDocSkill, "SKILL.md"));
+  await rm(brokenDocTarget, { force: true });
+  const brokenSingleDry = await importSkill(brokenDocSkill, null, {
+    dryRun: true,
+  });
+  ok(
+    brokenSingleDry.ok === false,
+    "dry-run rejects a single source whose SKILL.md is a broken symlink",
   );
   eq(
-    singleDryLink.code,
+    brokenSingleDry.failed[0].code,
     "error.source.symlink",
-    "single dry-run symlink carries the code",
+    "broken single dry-run symlink carries the code",
   );
   const batchLinkDir = join(tmp, "batch-link");
   await mkdir(batchLinkDir, { recursive: true });
   await mkdir(join(batchLinkDir, "holder"), { recursive: true });
-  await tryLink(docLinkTarget, join(batchLinkDir, "holder", "SKILL.md"));
+  await tryLink(brokenDocTarget, join(batchLinkDir, "holder", "SKILL.md"));
   const batchDryLink = await importSkill(batchLinkDir, null, { dryRun: true });
   ok(
     batchDryLink.ok === false,
-    "dry-run rejects a batch containing a symlinked SKILL.md",
+    "dry-run rejects a batch containing a broken symlinked SKILL.md",
   );
   eq(
-    batchDryLink.code,
+    batchDryLink.failed[0].code,
     "error.source.symlink",
-    "batch dry-run symlink carries the code",
+    "batch dry-run broken symlink carries the code",
   );
 } else {
   ok(

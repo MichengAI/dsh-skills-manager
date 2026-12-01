@@ -230,16 +230,15 @@ try {
   await restoreTrash(deletedLegacy.id);
   assert.equal((await skill("default-demo")).status, "installed");
 
-  // Existing generic DSH Delete -> Restore remains compatible with a moved
-  // DSH_HOME represented by a directory symlink (skills itself is real).
+  // Moved DSH_HOME represented by a directory symlink pointing to a real
+  // directory is allowed across both ordinary management and repository installs.
   const originalDshHome = process.env.DSH_HOME;
   const linkedDshHome = join(sandbox, "linked-dsh-home");
   await fs.symlink(originalDshHome, linkedDshHome, directoryLinkType);
   process.env.DSH_HOME = linkedDshHome;
   try {
     const destination = (await repositoryDestinations()).find(item => item.key === "dsh");
-    assert.equal(destination.available, false, "仓库目标拒绝祖先链接，但普通管理仍兼容迁移 Home");
-    await assert.rejects(manager.install({ id: repo.id, path: "default", root: "dsh" }), error => error.code === "error.root.unsafe", "仓库写入必须复用目标列表的祖先链接校验");
+    assert.equal(destination.available, true, "指向真实目录的 DSH_HOME 软链对仓库目标同样可用");
     const deleted = await deleteSkill(root("dsh"), "default-demo");
     assert.ok(deleted.id);
     const healthyRepositories = await fs.readFile(stateFile, "utf8");
@@ -264,16 +263,34 @@ try {
   finally { fs.rename = originalRename; }
   assert.equal(await exists(join(root("agents").path, "blocked-demo")), false);
 
-  // Configured Shared Agent home must not be a link redirecting writes.
+  // Configured Shared Agent home may point to a real directory via symlink,
+  // while broken or file-target links must still be rejected.
   const safeAgentsHome = process.env.DSH_AGENTS_HOME;
   const linkedHome = join(sandbox, "linked-home");
   await fs.symlink(outside, linkedHome, directoryLinkType);
   process.env.DSH_AGENTS_HOME = linkedHome;
   try {
-    await assert.rejects(manager.install({ id: repo.id, path: "blocked", root: "agents" }), error => error.code === "error.root.unsafe" && error.params?.path === linkedHome);
+    const validDest = (await repositoryDestinations()).find(item => item.key === "agents");
+    assert.equal(validDest.available, true, "指向真实目录的 DSH_AGENTS_HOME 软链可用");
+    const okImport = await importUploadedSkill({ name: "generic-linked-ok", entries: [{ path: "SKILL.md", data: Buffer.from(doc("generic-linked-ok")).toString("base64") }] }, undefined, { root: root("agents") });
+    assert.notEqual(okImport.ok, false, "指向真实目录的 Shared Agent 软链允许普通导入");
+    const okDelete = await deleteSkill(root("agents"), "generic-linked-ok");
+    assert.ok(okDelete.id, "指向真实目录的 Shared Agent 软链允许普通回收");
+    await permanentlyDeleteTrash(okDelete.id);
+  }
+  finally { process.env.DSH_AGENTS_HOME = safeAgentsHome; }
+
+  const brokenTarget = join(sandbox, "broken-agents-target");
+  await fs.mkdir(brokenTarget);
+  const brokenHome = join(sandbox, "broken-agents-home");
+  await fs.symlink(brokenTarget, brokenHome, directoryLinkType);
+  await fs.rm(brokenTarget, { recursive: true, force: true });
+  process.env.DSH_AGENTS_HOME = brokenHome;
+  try {
+    await assert.rejects(manager.install({ id: repo.id, path: "blocked", root: "agents" }), error => error.code === "error.root.unsafe" && error.params?.path === brokenHome);
     const unsafeImport = await importUploadedSkill({ name: "generic-unsafe", entries: [{ path: "SKILL.md", data: Buffer.from(doc("generic-unsafe")).toString("base64") }] }, undefined, { root: root("agents") });
-    assert.equal(unsafeImport.code, "error.root.unsafe", "普通导入也拒绝祖先目录链接，不依赖安装标志");
-    assert.equal((await deleteSkill(root("agents"), "generic-unsafe")).code, "error.root.unsafe", "普通回收也拒绝祖先目录链接");
+    assert.equal(unsafeImport.code, "error.root.unsafe", "断链祖先目录仍拒绝普通导入");
+    assert.equal((await deleteSkill(root("agents"), "generic-unsafe")).code, "error.root.unsafe", "断链祖先目录仍拒绝普通回收");
     assert.equal(await exists(join(outside, "skills/generic-unsafe")), false);
   }
   finally { process.env.DSH_AGENTS_HOME = safeAgentsHome; }
