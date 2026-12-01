@@ -76,17 +76,17 @@ async function safeDirectory(root: string, allowLeafSymlink = false) {
     let info;
     if (p === root && !allowLeafSymlink) {
       info = await fs.lstat(p);
-      if (info.isSymbolicLink()) throw failure("技能或备份目录包含链接");
-      if (!info.isDirectory()) throw failure("技能或备份目录不可用");
+      if (info.isSymbolicLink()) throw failure("技能或备份目录包含链接", "error.repo.dirLink");
+      if (!info.isDirectory()) throw failure("技能或备份目录不可用", "error.repo.dirUnavailable");
     } else {
       try {
         info = await fs.stat(p);
       } catch {
         const linfo = await fs.lstat(p).catch(() => null);
-        if (linfo?.isSymbolicLink()) throw failure("技能或备份目录包含无效或循环链接");
-        throw failure("技能或备份目录不可用");
+        if (linfo?.isSymbolicLink()) throw failure("技能或备份目录包含无效或循环链接", "error.repo.dirBrokenLink");
+        throw failure("技能或备份目录不可用", "error.repo.dirUnavailable");
       }
-      if (!info.isDirectory()) throw failure("技能或备份目录不可用");
+      if (!info.isDirectory()) throw failure("技能或备份目录不可用", "error.repo.dirUnavailable");
     }
     if (dirname(p) === p) break;
   }

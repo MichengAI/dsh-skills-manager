@@ -959,6 +959,30 @@ eq(
 );
 eq(
   translateError(mockT, {
+    code: "error.repo.dirUnavailable",
+    error: "技能或备份目录不可用",
+  }),
+  "The skill or backup directory is unavailable",
+  "translateError translates unavailable repo directory error",
+);
+eq(
+  translateError(mockT, {
+    code: "error.repo.dirLink",
+    error: "技能或备份目录包含链接",
+  }),
+  "The skill or backup directory contains a link",
+  "translateError translates linked repo directory error",
+);
+eq(
+  translateError(mockT, {
+    code: "error.repo.dirBrokenLink",
+    error: "技能或备份目录包含无效或循环链接",
+  }),
+  "The skill or backup directory contains a broken or cyclic link",
+  "translateError translates broken/cyclic repo directory link error",
+);
+eq(
+  translateError(mockT, {
     code: "error.state.invalid",
     params: { path: "C:\\state.json" },
     error: "状态不可读",

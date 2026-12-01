@@ -356,8 +356,8 @@ test("Issue #104: readSkillTree 区分非目录与符号链接错误", async () 
   await fs.writeFile(nonDirFile, "plain file", "utf8");
   await assert.rejects(
     () => readSkillTree(nonDirFile),
-    (err) => err?.code === "error.repo.invalid" && err?.message === "技能或备份目录不可用",
-    "非符号链接的普通文件不应报成包含链接",
+    (err) => err?.code === "error.repo.dirUnavailable",
+    "非符号链接的普通文件应返回目录不可用错误码",
   );
 
   const realDir = join(sandbox, "real-repo-skill");
@@ -367,7 +367,7 @@ test("Issue #104: readSkillTree 区分非目录与符号链接错误", async () 
   await fs.symlink(realDir, linkedDir, dirLinkType);
   await assert.rejects(
     () => readSkillTree(linkedDir),
-    (err) => err?.code === "error.repo.invalid" && err?.message === "技能或备份目录包含链接",
-    "符号链接技能根目录仍应报包含链接",
+    (err) => err?.code === "error.repo.dirLink",
+    "符号链接技能根目录应返回目录链接错误码",
   );
 });
