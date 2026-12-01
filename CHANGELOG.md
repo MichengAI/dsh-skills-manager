@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.7] - 2026-12-01
+
+### Symlink & Junction Support for User Roots, Directory Picker, and Local Imports
+
+- **Valid symlinks and Windows junctions for user skill roots**: allowed reading, creating, editing, trashing, restoring, and installing or updating repository skills when user `.dsh` / `.agents` roots or their `skills` directories point to real target directories (such as another drive), instead of rejecting writes as unsafe (#104). Broken links, cyclic links, links to files, top-level directory symlinks inside skill roots, and symlinked project-level `.dsh` / `.agents` roots remain restricted or blocked.
+- **Directory picker and local import symlink support**: displayed valid directory symlinks and Windows junctions in the directory picker while filtering out broken and file links, supported importing skills from sources containing valid symlinks by materializing linked targets as regular files, and ensured the 64-level import depth limit applies strictly to directories rather than regular files inside a depth-64 directory.
+- **Clearer repository directory error feedback**: separated unavailable/non-directory repository errors from invalid or disallowed symlink errors with dedicated Chinese and English client error messages.
+
 ## [1.5.6] - 2026-11-29
 
 ### DeepSeek Harness 0.2.3-alpha.3 Host Compatibility
