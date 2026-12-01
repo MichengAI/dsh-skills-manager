@@ -1437,7 +1437,7 @@ export async function scanCustomSourceCandidates(inputPath: unknown) {
 
 /**
  * 为前端内嵌目录选择器列出一个本机目录层级。
- * 不跟随目录符号链接；选择后的导入仍由 importSkill 做完整安全校验。
+ * 允许显示指向真实目录的符号链接或 Windows junction（自动过滤断链与文件链接）；选择后的导入仍由 importSkill 做完整安全校验。
  */
 export async function browseDirectories(inputPath: string) {
   const requested = String(inputPath == null ? "" : inputPath).trim();
@@ -3753,12 +3753,6 @@ async function validateImportSourceTree(source: string) {
   ];
   while (pending.length) {
     const current = pending.pop()!;
-    if (current.depth > MAX_SOURCE_DEPTH)
-      throw codedError(
-        `skill 来源目录层级超过 ${MAX_SOURCE_DEPTH} 层: ${source}`,
-        "error.source.tooDeep",
-        { depth: MAX_SOURCE_DEPTH, path: source },
-      );
     let st;
     try {
       st = await fs.stat(current.path);
@@ -3785,6 +3779,12 @@ async function validateImportSourceTree(source: string) {
         { path: current.path },
       );
     }
+    if (current.depth > MAX_SOURCE_DEPTH)
+      throw codedError(
+        `skill 来源目录层级超过 ${MAX_SOURCE_DEPTH} 层: ${source}`,
+        "error.source.tooDeep",
+        { depth: MAX_SOURCE_DEPTH, path: source },
+      );
     const realDir = pathIdentity(await fs.realpath(current.path));
     if (current.ancestors.has(realDir)) {
       throw codedError(

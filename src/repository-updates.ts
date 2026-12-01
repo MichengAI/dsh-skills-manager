@@ -76,14 +76,17 @@ async function safeDirectory(root: string, allowLeafSymlink = false) {
     let info;
     if (p === root && !allowLeafSymlink) {
       info = await fs.lstat(p);
-      if (info.isSymbolicLink() || !info.isDirectory()) throw failure("技能或备份目录包含链接");
+      if (info.isSymbolicLink()) throw failure("技能或备份目录包含链接");
+      if (!info.isDirectory()) throw failure("技能或备份目录不可用");
     } else {
       try {
         info = await fs.stat(p);
       } catch {
-        throw failure("技能或备份目录包含链接");
+        const linfo = await fs.lstat(p).catch(() => null);
+        if (linfo?.isSymbolicLink()) throw failure("技能或备份目录包含无效或循环链接");
+        throw failure("技能或备份目录不可用");
       }
-      if (!info.isDirectory()) throw failure("技能或备份目录包含链接");
+      if (!info.isDirectory()) throw failure("技能或备份目录不可用");
     }
     if (dirname(p) === p) break;
   }

@@ -36,6 +36,7 @@ process.env.DSH_AGENTS_HOME = linkedAgentsPath;
 
 const core = await import("../lib/core.js");
 const { createRepositoryManager } = await import("../lib/repositories.js");
+const { readSkillTree } = await import("../lib/repository-updates.js");
 
 const doc = (name, extra = "") =>
   `---\nname: ${name}\ndescription: ${name} desc\n---\n${extra || `body of ${name}`}\n`;
@@ -291,4 +292,82 @@ test("第 3 项: 本地导入允许合法软链并物化为普通文件，拒绝
   } finally {
     process.env.DSH_HOME = prevDsh;
   }
+});
+
+test("Issue #104: 公共 Agent skills 叶子目录自身软链到真实目录也允许扫描与读写", async () => {
+  const realAgentsSkills = join(sandbox, "drive-d", "direct-agents-skills");
+  const leafAgentsHome = join(sandbox, "leaf-agents-home");
+  await fs.mkdir(realAgentsSkills, { recursive: true });
+  await fs.mkdir(leafAgentsHome, { recursive: true });
+  await fs.symlink(realAgentsSkills, join(leafAgentsHome, "skills"), dirLinkType);
+
+  const prevAgents = process.env.DSH_AGENTS_HOME;
+  process.env.DSH_AGENTS_HOME = leafAgentsHome;
+  try {
+    const agentsRoot = core.userRoots().find((r) => r.key === "agents");
+    const created = await core.createSkill(
+      { name: "leaf-agents-skill", description: "leaf-agents", body: "body" },
+      undefined,
+      { root: agentsRoot },
+    );
+    assert.notEqual(created.ok, false, "公共 Agent skills 目录本身软链时允许创建");
+    const scanned = await core.scanEntries(join(leafAgentsHome, "skills"));
+    assert.ok(scanned.entries.some((e) => e.name === "leaf-agents-skill"), "公共 Agent skills 本身软链时允许扫描");
+    const resolved = await core.resolveEntry(join(leafAgentsHome, "skills"), "leaf-agents-skill");
+    assert.ok(resolved, "公共 Agent skills 本身软链时允许 resolveEntry");
+    const deleted = await core.deleteSkill(agentsRoot, "leaf-agents-skill");
+    assert.ok(deleted.id, "公共 Agent skills 本身软链时允许移入回收站");
+    await core.permanentlyDeleteTrash(deleted.id);
+  } finally {
+    process.env.DSH_AGENTS_HOME = prevAgents;
+  }
+});
+
+test("Issue #104: importSkill 深度上限仅限制目录层级，允许 64 层目录内的普通文件", async () => {
+  const importTargetHome = join(sandbox, "import-depth-home");
+  await fs.mkdir(join(importTargetHome, "skills"), { recursive: true });
+  const prevDsh = process.env.DSH_HOME;
+  process.env.DSH_HOME = importTargetHome;
+  try {
+    let dir64 = join(sandbox, "d64");
+    await fs.mkdir(dir64, { recursive: true });
+    await fs.writeFile(join(dir64, "SKILL.md"), doc("d64"), "utf8");
+    let leafDir = dir64;
+    for (let i = 0; i < 64; i += 1) {
+      leafDir = join(leafDir, "a");
+    }
+    await fs.mkdir(leafDir, { recursive: true });
+    await fs.writeFile(join(leafDir, "leaf.txt"), "ok", "utf8");
+
+    const okRes = await core.importSkill(dir64, undefined, { dryRun: true });
+    assert.notEqual(okRes.ok, false, "64 层目录内的普通文件不应误报为超过目录深度上限");
+
+    await fs.mkdir(join(leafDir, "b"), { recursive: true });
+    const tooDeepRes = await core.importSkill(dir64, undefined, { dryRun: true });
+    assert.equal(tooDeepRes.ok, false, "超过 64 层的子目录仍必须被拒绝");
+    assert.equal(tooDeepRes.failed?.[0]?.code, "error.source.tooDeep");
+  } finally {
+    process.env.DSH_HOME = prevDsh;
+  }
+});
+
+test("Issue #104: readSkillTree 区分非目录与符号链接错误", async () => {
+  const nonDirFile = join(sandbox, "not-a-skill-dir.txt");
+  await fs.writeFile(nonDirFile, "plain file", "utf8");
+  await assert.rejects(
+    () => readSkillTree(nonDirFile),
+    (err) => err?.code === "error.repo.invalid" && err?.message === "技能或备份目录不可用",
+    "非符号链接的普通文件不应报成包含链接",
+  );
+
+  const realDir = join(sandbox, "real-repo-skill");
+  const linkedDir = join(sandbox, "linked-repo-skill");
+  await fs.mkdir(realDir, { recursive: true });
+  await fs.writeFile(join(realDir, "SKILL.md"), doc("linked-repo-skill"), "utf8");
+  await fs.symlink(realDir, linkedDir, dirLinkType);
+  await assert.rejects(
+    () => readSkillTree(linkedDir),
+    (err) => err?.code === "error.repo.invalid" && err?.message === "技能或备份目录包含链接",
+    "符号链接技能根目录仍应报包含链接",
+  );
 });
