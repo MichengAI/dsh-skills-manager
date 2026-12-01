@@ -2641,7 +2641,7 @@ if (await tryLink(docLinkTarget, join(linkedDocSkill, "SKILL.md"))) {
     "dry-run rejects a single source whose SKILL.md is a broken symlink",
   );
   eq(
-    brokenSingleDry.failed[0].code,
+    brokenSingleDry.code,
     "error.source.symlink",
     "broken single dry-run symlink carries the code",
   );
