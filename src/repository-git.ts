@@ -11,6 +11,14 @@ function failure(message: string, code = "error.repo.invalid", params?: Record<s
   });
 }
 
+function abortedFailure(): CodedError {
+  return Object.assign(failure("插件已停用，仓库拉取已中止", "error.repo.aborted"), { statusCode: 499 });
+}
+
+function isAbortedError(err: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) || (err as CodedError | undefined)?.code === "error.repo.aborted";
+}
+
 function safePath(value: string, allowEmpty = false): string {
   if (typeof value !== "string" || value.length > 512 || (!value && !allowEmpty)) throw failure("仓库路径无效");
   if (!value) return value;
@@ -169,6 +177,8 @@ export interface GitFetchOptions {
   gitBinary?: string;
   /** 磁盘预检下限；默认取配额与 256 MiB 的较小值，测试可注入以便覆盖空间不足分支。 */
   diskPreflightBytes?: number;
+  /** 插件卸载或调用方取消时中止仍在运行的 Git 子进程。 */
+  signal?: AbortSignal;
 }
 
 export async function getDirectorySize(dir: string): Promise<number> {
@@ -220,22 +230,31 @@ function mapGitError(stderr: string): CodedError {
   return failure(line ? `Git 请求失败: ${line}` : "Git 请求失败，请检查网络或仓库地址", "error.repo.network");
 }
 
-function killProcessTree(child: ChildProcess) {
-  if (child.pid) {
-    if (process.platform === "win32") {
-      try {
-        spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], { stdio: "ignore" });
-      } catch {
-        child.kill("SIGKILL");
+function killProcessTree(child: ChildProcess, onDone?: () => void) {
+  if (!child.pid) {
+    onDone?.();
+    return;
+  }
+  if (process.platform === "win32") {
+    try {
+      const killer = spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
+      if (onDone) {
+        killer.once("error", onDone);
+        killer.once("close", onDone);
       }
-    } else {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
+      return;
+    } catch {
+      child.kill("SIGKILL");
+      onDone?.();
+      return;
     }
   }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+  onDone?.();
 }
 
 interface RunGitOptions {
@@ -245,6 +264,7 @@ interface RunGitOptions {
   input?: string;
   /** 下载或检出期间盯住暂存目录体积，超出配额立刻终止子进程，不等下载完再判断。 */
   quota?: { dir: string; limit: number };
+  signal?: AbortSignal;
 }
 
 function runGit(
@@ -256,6 +276,7 @@ function runGit(
   const options = typeof optionsOrTimeout === "number" ? { timeoutMs: optionsOrTimeout, gitBinary: legacyGitBinary } : optionsOrTimeout;
   const timeoutMs = options.timeoutMs ?? 300_000;
   const gitBinary = options.gitBinary || "git";
+  if (options.signal?.aborted) return Promise.reject(abortedFailure());
 
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -291,6 +312,11 @@ function runGit(
     let stdout = "";
     let stderr = "";
     let killed = false;
+    let aborted = false;
+    let settled = false;
+    let childClosed = false;
+    let treeKilled = false;
+    let abortTimer: ReturnType<typeof setTimeout> | undefined;
 
     if (options.input !== undefined && child.stdin) {
       // Git 在读到规则前就退出（例如不认识该子命令）时会 EPIPE，不能让它变成未捕获异常。
@@ -303,18 +329,56 @@ function runGit(
     const quota = options.quota;
     const watchdog = quota
       ? setInterval(() => {
-          if (measuring || killed) return;
+          if (measuring || killed || settled) return;
           measuring = true;
           getDirectorySize(quota.dir).then((size) => {
             measuring = false;
-            if (killed || size <= quota.limit) return;
+            if (killed || settled || size <= quota.limit) return;
             killed = true;
             killProcessTree(child);
-            reject(failure("仓库临时下载体积过大（包含 Git 历史对象）", "error.repo.transientTooLarge", { limit: quota.limit, actual: size }));
+            finishReject(failure("仓库临时下载体积过大（包含 Git 历史对象）", "error.repo.transientTooLarge", { limit: quota.limit, actual: size }));
           }, () => { measuring = false; });
         }, 800)
       : undefined;
     const stopWatchdog = () => { if (watchdog) clearInterval(watchdog); };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (abortTimer) clearTimeout(abortTimer);
+      stopWatchdog();
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    const finishResolve = (value: { stdout: string; stderr: string }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const finishReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const maybeFinishAbort = () => {
+      if (aborted && childClosed && treeKilled) {
+        finishReject(abortedFailure());
+      }
+    };
+    const onAbort = () => {
+      if (settled || aborted) return;
+      aborted = true;
+      killed = true;
+      clearTimeout(timer);
+      stopWatchdog();
+      // 同步等待子进程关闭与 taskkill 树清理结束，防止紧随的临时目录删除在 Windows 上撞 EBUSY。
+      abortTimer = setTimeout(() => finishReject(abortedFailure()), 2000);
+      abortTimer.unref?.();
+      killProcessTree(child, () => {
+        treeKilled = true;
+        maybeFinishAbort();
+      });
+    };
 
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
@@ -324,30 +388,45 @@ function runGit(
     });
 
     const timer = setTimeout(() => {
+      if (settled || aborted) return;
       killed = true;
-      stopWatchdog();
       killProcessTree(child);
-      reject(failure("Git 请求超时，请检查网络后重试", "error.repo.network"));
+      finishReject(failure("Git 请求超时，请检查网络后重试", "error.repo.network"));
     }, timeoutMs);
 
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
+
     child.on("error", (err: unknown) => {
-      clearTimeout(timer);
-      stopWatchdog();
-      if (killed) return;
+      childClosed = true;
+      if (aborted) {
+        maybeFinishAbort();
+        return;
+      }
+      if (killed) {
+        cleanup();
+        return;
+      }
       const code = (err as { code?: string })?.code;
       if (code === "ENOENT") {
-        reject(failure("未检测到 Git 命令行工具，请先安装 Git 后重试", "error.repo.noGit"));
+        finishReject(failure("未检测到 Git 命令行工具，请先安装 Git 后重试", "error.repo.noGit"));
       } else {
-        reject(failure(`无法启动 Git: ${(err as Error).message}`, "error.repo.network"));
+        finishReject(failure(`无法启动 Git: ${(err as Error).message}`, "error.repo.network"));
       }
     });
 
     child.on("close", (code) => {
-      clearTimeout(timer);
-      stopWatchdog();
-      if (killed) return;
-      if (code === 0) resolve({ stdout, stderr });
-      else reject(mapGitError(stderr || stdout));
+      childClosed = true;
+      if (aborted) {
+        maybeFinishAbort();
+        return;
+      }
+      if (killed) {
+        cleanup();
+        return;
+      }
+      if (code === 0) finishResolve({ stdout, stderr });
+      else finishReject(mapGitError(stderr || stdout));
     });
   });
 }
@@ -367,17 +446,18 @@ async function rmWithRetry(target: string, retries = 10, delay = 50): Promise<vo
 
 export async function probeGitRemote(
   repoUrl: string,
-  options: { timeoutMs?: number; gitBinary?: string } = {}
+  options: { timeoutMs?: number; gitBinary?: string; signal?: AbortSignal } = {}
 ): Promise<void> {
+  if (options.signal?.aborted) throw abortedFailure();
   const timeoutMs = options.timeoutMs ?? 30_000;
   const gitBinary = options.gitBinary || "git";
 
   try {
-    await runGit(["ls-remote", "--heads", "-q", "--", repoUrl], process.cwd(), { timeoutMs, gitBinary });
+    await runGit(["ls-remote", "--heads", "-q", "--", repoUrl], process.cwd(), { timeoutMs, gitBinary, signal: options.signal });
   } catch (caught) {
     const err = caught as CodedError;
-    // 保留缺 Git 的专用错误码：这台机器没装 Git 时必须提示安装，而不是说仓库不存在。
-    if (err?.code === "error.repo.noGit") throw err;
+    // 保留缺 Git 与生命周期中止的专用错误码：不能被吞并改写为网络错误。
+    if (err?.code === "error.repo.noGit" || isAbortedError(err, options.signal)) throw err;
     throw failure(err.message || "仓库无法访问或不存在，请检查地址或权限", "error.repo.network");
   }
 }
@@ -483,15 +563,18 @@ export async function fetchGitRepository(
   destinationDir: string,
   options: GitFetchOptions = {}
 ): Promise<{ commit: string }> {
+  const signal = options.signal;
+  if (signal?.aborted) throw abortedFailure();
   const maxBytes = options.maxBytes ?? 2 * 1024 * 1024 * 1024;
   const maxTransientBytes = options.maxTransientBytes ?? (maxBytes * 2.5);
   const timeoutMs = options.timeoutMs ?? 900_000;
   const deadline = Date.now() + timeoutMs;
   const gitBinary = options.gitBinary || "git";
   const remainingTimeout = () => {
+    if (signal?.aborted) throw abortedFailure();
     const remain = deadline - Date.now();
     if (remain <= 0) throw failure("Git 请求超时，请检查网络后重试", "error.repo.network");
-    return { timeoutMs: remain, gitBinary, quota: { dir: destinationDir, limit: maxTransientBytes } };
+    return { timeoutMs: remain, gitBinary, quota: { dir: destinationDir, limit: maxTransientBytes }, ...(signal ? { signal } : {}) };
   };
   const repoUrl = repo.url || `https://github.com/${repo.owner}/${repo.name}.git`;
   const ref = repo.ref && repo.ref !== "HEAD" ? repo.ref : "HEAD";
@@ -517,18 +600,21 @@ export async function fetchGitRepository(
         filtered = true;
         break;
       } catch (err) {
+        if (isAbortedError(err, signal)) throw err;
         lastError = err;
         try {
           await runGit(["fetch", "--progress", "--depth", "1", "--no-tags", "--", "origin", r], destinationDir, remainingTimeout());
           fetched = true;
           break;
         } catch (err2) {
+          if (isAbortedError(err2, signal)) throw err2;
           lastError = err2;
           if (r === refsToTry[refsToTry.length - 1]) {
             try {
               await runGit(["fetch", "--progress", "--no-tags", "--", "origin", r], destinationDir, remainingTimeout());
               fetched = true;
-            } catch {
+            } catch (err3) {
+              if (isAbortedError(err3, signal)) throw err3;
               throw err2;
             }
           }
@@ -553,13 +639,14 @@ export async function fetchGitRepository(
         await runGit(["sparse-checkout", "set", "--no-cone", "--stdin"], destinationDir, { ...remainingTimeout(), input: `${patterns.join("\n")}\n` });
       } catch (err) {
         const code = (err as CodedError)?.code;
-        // Git 本身不可用必须原样上抛；只是不认识稀疏检出则清掉半写规则，退回完整检出。
-        if (code === "error.repo.noGit" || code === "error.repo.network" || code === "error.repo.transientTooLarge") throw err;
+        // Git 本身不可用或已被中止必须原样上抛；只是不认识稀疏检出则清掉半写规则，退回完整检出。
+        if (isAbortedError(err, signal) || code === "error.repo.noGit" || code === "error.repo.network" || code === "error.repo.transientTooLarge") throw err;
         await clearSparseCheckout(destinationDir, remainingTimeout());
       }
     }
 
     await runGit(["checkout", "-q", "FETCH_HEAD"], destinationDir, remainingTimeout());
+    if (signal?.aborted) throw abortedFailure();
 
     const rawSize = await getDirectorySize(destinationDir);
     if (rawSize > maxTransientBytes) {
@@ -567,6 +654,7 @@ export async function fetchGitRepository(
     }
 
     await rmWithRetry(join(destinationDir, ".git"));
+    if (signal?.aborted) throw abortedFailure();
     const totalSize = await getDirectorySize(destinationDir);
     if (totalSize > maxBytes) {
       throw failure("仓库超过大小限制", "error.repo.tooLarge", { limit: maxBytes, actual: totalSize });

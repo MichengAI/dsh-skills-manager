@@ -474,6 +474,13 @@ export interface PluginConfig {
 
 function apply(ctx: HostContext, config?: PluginConfig) {
   const log = makeLog();
+  const lifetime = new AbortController();
+  const abortLifetime = () => {
+    if (!lifetime.signal.aborted) lifetime.abort();
+  };
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => abortLifetime, "skills-manager lifetime abort");
+  }
   const repositories = createRepositoryManager({
     log,
     maxRepositoryBytes: config?.maxRepositoryBytes,
@@ -481,6 +488,7 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     gitTimeoutMs: config?.gitTimeoutMs,
     registeredWorkspaces: () => registeredWorkspacePaths(ctx),
     getPresetRoots: () => getPresetRootsCached(ctx),
+    signal: lifetime.signal,
   });
   // 目录可被 roots.json 改写，来源定义必须在每次请求时重新读取，不能缓存在启动时。
   const findUserRoot = (key: string) => userRoots().find((root) => root.key === key);
@@ -1326,6 +1334,7 @@ function apply(ctx: HostContext, config?: PluginConfig) {
   }
 
   return () => {
+    abortLifetime();
     try { connectionDisposer?.(); } catch {}
     try { webServerDisposer?.(); } catch {}
     unregisterFallback();

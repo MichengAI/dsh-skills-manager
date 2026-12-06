@@ -108,8 +108,9 @@ export function createRepositoryManager({
   registeredWorkspaces,
   onWorkspaceIndexBuild,
   getPresetRoots,
+  signal,
 }: {
-  gitFetch?: (repo: Repository, destinationDir: string, options?: { maxBytes?: number; maxTransientBytes?: number; timeoutMs?: number }) => Promise<{ commit: string }>;
+  gitFetch?: (repo: Repository, destinationDir: string, options?: { maxBytes?: number; maxTransientBytes?: number; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ commit: string }>;
   probeRemote?: boolean;
   maxRepositoryBytes?: number;
   maxTransientBytes?: number;
@@ -118,7 +119,10 @@ export function createRepositoryManager({
   registeredWorkspaces?: () => string[] | undefined;
   onWorkspaceIndexBuild?: () => void;
   getPresetRoots?: () => Promise<SkillRoot[] | undefined>;
+  signal?: AbortSignal;
 } = {}) {
+  const isAborted = () => Boolean(signal?.aborted);
+  const abortedError = () => Object.assign(failure("插件已停用，仓库拉取已中止", "error.repo.aborted"), { statusCode: 499 });
   const fetchPresetRoots = async () => (getPresetRoots ? (await getPresetRoots()) || [] : []);
   const maxRepositoryBytes = typeof rawMaxBytes === "number" && Number.isFinite(rawMaxBytes) && rawMaxBytes > 0 ? rawMaxBytes : 2 * 1024 * 1024 * 1024;
   const maxTransientBytes = typeof rawMaxTransientBytes === "number" && Number.isFinite(rawMaxTransientBytes) && rawMaxTransientBytes > 0 ? rawMaxTransientBytes : maxRepositoryBytes * 2.5;
@@ -710,17 +714,21 @@ export function createRepositoryManager({
     }, false),
     ...createRepositoryUpdater({ read, write, repository, download, serialize, parseRepositoryInput, registeredWorkspaces, onWorkspaceIndexBuild, getPresetRoots }),
     add: async (input: RepositoryInput) => {
+      if (isAborted()) throw abortedError();
       const source = parseRepositoryInput(input);
       const shouldProbe = !gitFetch && defaultProbe && input.skipProbe !== true && process.env.DSH_SKILLS_MANAGER_SKIP_PROBE !== "1";
       if (shouldProbe) {
         // 所有来源都走 Git：添加阶段就校验连通性，缺 Git 会直接提示安装。
-        await probeGitRemote(source.url || `https://github.com/${source.owner}/${source.name}.git`);
+        await probeGitRemote(source.url || `https://github.com/${source.owner}/${source.name}.git`, signal ? { signal } : {});
       }
+      if (isAborted()) throw abortedError();
       return serialize(async () => {
+        if (isAborted()) throw abortedError();
         const data = await read();
         const id = createHash("sha256").update(JSON.stringify(source)).digest("hex").slice(0, 24);
         if (data.repositories.some((r) => r.id === id)) throw failure("该仓库已添加");
         if (data.repositories.length >= 30) throw failure("最多添加 30 个仓库");
+        if (isAborted()) throw abortedError();
         const repo: Repository = { ...source, id, skills: [], commit: null, refreshedAt: null, error: null };
         data.repositories.push(repo); await write(data); return repo;
       }, false);
@@ -744,7 +752,9 @@ export function createRepositoryManager({
       return { id };
     }, false),
     refresh: async ({ id }: {id: string}) => {
+      if (isAborted()) throw abortedError();
       const { repo, version } = await serialize(async () => {
+        if (isAborted()) throw abortedError();
         const repo = { ...repository(await read(), id) };
         const version = (refreshVersions.get(id) || 0) + 1;
         refreshVersions.set(id, version);
@@ -755,32 +765,48 @@ export function createRepositoryManager({
       let scanError: Repository["error"] = null;
       const dir = await cacheDirectory();
       const stageDir = join(dir, `.stage-${repo.id}-${randomUUID()}`);
+      const removeStage = () => fs.rm(stageDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined);
       try {
-        if (gitFetch) {
-          const res = await gitFetch(repo, stageDir, { maxBytes: maxRepositoryBytes, maxTransientBytes, timeoutMs: gitTimeoutMs });
-          commit = res.commit;
-          skills = await scanSkillsFromDirectory(stageDir, repo.subdirectory, repo.name);
-        } else {
-          const res = await fetchGitRepository(repo, stageDir, { maxBytes: maxRepositoryBytes, maxTransientBytes, timeoutMs: gitTimeoutMs });
-          commit = res.commit;
-          skills = await scanSkillsFromDirectory(stageDir, repo.subdirectory, repo.name);
-        }
+        const fetchOptions = { maxBytes: maxRepositoryBytes, maxTransientBytes, timeoutMs: gitTimeoutMs, ...(signal ? { signal } : {}) };
+        const res = gitFetch
+          ? await gitFetch(repo, stageDir, fetchOptions)
+          : await fetchGitRepository(repo, stageDir, fetchOptions);
+        if (isAborted()) throw abortedError();
+        commit = res.commit;
+        skills = await scanSkillsFromDirectory(stageDir, repo.subdirectory, repo.name);
+        if (isAborted()) throw abortedError();
       } catch (caught) {
         const error = caught as CodedError;
+        if (isAborted() || error?.code === "error.repo.aborted") {
+          await removeStage();
+          throw abortedError();
+        }
         scanError = { code: error.code || "error.repo.invalid", error: error.message };
       }
+      if (isAborted()) {
+        await removeStage();
+        throw abortedError();
+      }
       return serialize(async () => {
+        if (isAborted()) {
+          await removeStage();
+          throw abortedError();
+        }
         const data = await read(), current = repository(data, id);
+        if (isAborted()) {
+          await removeStage();
+          throw abortedError();
+        }
         if (refreshVersions.get(id) !== version) {
-          await fs.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
+          await removeStage();
           return current;
         }
         if (["owner", "name", "ref", "subdirectory", "url"].some(key => current[key as keyof Repository] !== repo[key as keyof Repository])) {
-          await fs.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
+          await removeStage();
           throw failure("仓库来源已变化，请重新刷新");
         }
         if (scanError) {
-          await fs.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
+          await removeStage();
           current.error = scanError;
         } else {
           if (await fs.stat(stageDir).then(() => true, () => false)) {
