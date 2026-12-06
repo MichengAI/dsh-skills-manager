@@ -7,6 +7,7 @@ const CORDIS_PINS = Object.freeze({
   "0.2.2-rc.5": "4.1.0",
   "0.2.3-alpha.2": "4.2.0-alpha.1",
   "0.2.3-alpha.3": "4.2.0-alpha.2",
+  "0.2.3-alpha.4": "4.2.0-alpha.3",
 });
 const CORDIS_PLUGIN_PINS = Object.freeze({
   "4.1.0": {
@@ -29,6 +30,13 @@ const CORDIS_PLUGIN_PINS = Object.freeze({
     "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.2",
     "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.2",
     "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.2",
+  },
+  "4.2.0-alpha.3": {
+    "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-hmr": "1.2.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.3",
   },
 });
 
