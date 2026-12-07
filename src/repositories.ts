@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { managerHomePath, resolveWorkspaceTarget, repositoryDestinations, trashRootPath, listTrash, restoreTrash as restoreSkillTrash, permanentlyDeleteTrash, parseSkillDoc, importUploadedSkill, deleteSkill, isSafeDeleteFailure, setSkillEnabled, readManagerState, state, createWorkspaceIndex, type indexRegisteredWorkspaces } from "./core.js";
 import { createRepositoryUpdater, fileIndex, signature, readSkillTree, repositoryInstallRoot, recordInstallRoot, selectInstallRecord, isRepositoryRootKey } from "./repository-updates.js";
-import { parseGitUrl, fetchGitRepository, probeGitRemote } from "./repository-git.js";
+import { parseGitUrl, fetchGitRepository, probeGitRemote, abortedRepoFailure } from "./repository-git.js";
 import { estimateTokens, truncateCatalogDescription } from "./token-count.js";
 
 const STATE_LIMIT = 16 << 20;
@@ -122,7 +122,6 @@ export function createRepositoryManager({
   signal?: AbortSignal;
 } = {}) {
   const isAborted = () => Boolean(signal?.aborted);
-  const abortedError = () => Object.assign(failure("插件已停用，仓库拉取已中止", "error.repo.aborted"), { statusCode: 499 });
   const fetchPresetRoots = async () => (getPresetRoots ? (await getPresetRoots()) || [] : []);
   const maxRepositoryBytes = typeof rawMaxBytes === "number" && Number.isFinite(rawMaxBytes) && rawMaxBytes > 0 ? rawMaxBytes : 2 * 1024 * 1024 * 1024;
   const maxTransientBytes = typeof rawMaxTransientBytes === "number" && Number.isFinite(rawMaxTransientBytes) && rawMaxTransientBytes > 0 ? rawMaxTransientBytes : maxRepositoryBytes * 2.5;
@@ -714,21 +713,20 @@ export function createRepositoryManager({
     }, false),
     ...createRepositoryUpdater({ read, write, repository, download, serialize, parseRepositoryInput, registeredWorkspaces, onWorkspaceIndexBuild, getPresetRoots }),
     add: async (input: RepositoryInput) => {
-      if (isAborted()) throw abortedError();
+      if (isAborted()) throw abortedRepoFailure();
       const source = parseRepositoryInput(input);
       const shouldProbe = !gitFetch && defaultProbe && input.skipProbe !== true && process.env.DSH_SKILLS_MANAGER_SKIP_PROBE !== "1";
       if (shouldProbe) {
         // 所有来源都走 Git：添加阶段就校验连通性，缺 Git 会直接提示安装。
         await probeGitRemote(source.url || `https://github.com/${source.owner}/${source.name}.git`, signal ? { signal } : {});
       }
-      if (isAborted()) throw abortedError();
+      if (isAborted()) throw abortedRepoFailure();
       return serialize(async () => {
-        if (isAborted()) throw abortedError();
         const data = await read();
+        if (isAborted()) throw abortedRepoFailure();
         const id = createHash("sha256").update(JSON.stringify(source)).digest("hex").slice(0, 24);
         if (data.repositories.some((r) => r.id === id)) throw failure("该仓库已添加");
         if (data.repositories.length >= 30) throw failure("最多添加 30 个仓库");
-        if (isAborted()) throw abortedError();
         const repo: Repository = { ...source, id, skills: [], commit: null, refreshedAt: null, error: null };
         data.repositories.push(repo); await write(data); return repo;
       }, false);
@@ -752,9 +750,9 @@ export function createRepositoryManager({
       return { id };
     }, false),
     refresh: async ({ id }: {id: string}) => {
-      if (isAborted()) throw abortedError();
+      if (isAborted()) throw abortedRepoFailure();
       const { repo, version } = await serialize(async () => {
-        if (isAborted()) throw abortedError();
+        if (isAborted()) throw abortedRepoFailure();
         const repo = { ...repository(await read(), id) };
         const version = (refreshVersions.get(id) || 0) + 1;
         refreshVersions.set(id, version);
@@ -771,31 +769,23 @@ export function createRepositoryManager({
         const res = gitFetch
           ? await gitFetch(repo, stageDir, fetchOptions)
           : await fetchGitRepository(repo, stageDir, fetchOptions);
-        if (isAborted()) throw abortedError();
+        if (isAborted()) throw abortedRepoFailure();
         commit = res.commit;
         skills = await scanSkillsFromDirectory(stageDir, repo.subdirectory, repo.name);
-        if (isAborted()) throw abortedError();
+        if (isAborted()) throw abortedRepoFailure();
       } catch (caught) {
         const error = caught as CodedError;
         if (isAborted() || error?.code === "error.repo.aborted") {
           await removeStage();
-          throw abortedError();
+          throw abortedRepoFailure();
         }
         scanError = { code: error.code || "error.repo.invalid", error: error.message };
       }
-      if (isAborted()) {
-        await removeStage();
-        throw abortedError();
-      }
       return serialize(async () => {
-        if (isAborted()) {
-          await removeStage();
-          throw abortedError();
-        }
         const data = await read(), current = repository(data, id);
         if (isAborted()) {
           await removeStage();
-          throw abortedError();
+          throw abortedRepoFailure();
         }
         if (refreshVersions.get(id) !== version) {
           await removeStage();

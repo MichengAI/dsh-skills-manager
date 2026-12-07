@@ -11,7 +11,7 @@ function failure(message: string, code = "error.repo.invalid", params?: Record<s
   });
 }
 
-function abortedFailure(): CodedError {
+export function abortedRepoFailure(): CodedError {
   return Object.assign(failure("插件已停用，仓库拉取已中止", "error.repo.aborted"), { statusCode: 499 });
 }
 
@@ -276,7 +276,7 @@ function runGit(
   const options = typeof optionsOrTimeout === "number" ? { timeoutMs: optionsOrTimeout, gitBinary: legacyGitBinary } : optionsOrTimeout;
   const timeoutMs = options.timeoutMs ?? 300_000;
   const gitBinary = options.gitBinary || "git";
-  if (options.signal?.aborted) return Promise.reject(abortedFailure());
+  if (options.signal?.aborted) return Promise.reject(abortedRepoFailure());
 
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -362,7 +362,7 @@ function runGit(
     };
     const maybeFinishAbort = () => {
       if (aborted && childClosed && treeKilled) {
-        finishReject(abortedFailure());
+        finishReject(abortedRepoFailure());
       }
     };
     const onAbort = () => {
@@ -372,7 +372,7 @@ function runGit(
       clearTimeout(timer);
       stopWatchdog();
       // 同步等待子进程关闭与 taskkill 树清理结束，防止紧随的临时目录删除在 Windows 上撞 EBUSY。
-      abortTimer = setTimeout(() => finishReject(abortedFailure()), 2000);
+      abortTimer = setTimeout(() => finishReject(abortedRepoFailure()), 2000);
       abortTimer.unref?.();
       killProcessTree(child, () => {
         treeKilled = true;
@@ -448,7 +448,7 @@ export async function probeGitRemote(
   repoUrl: string,
   options: { timeoutMs?: number; gitBinary?: string; signal?: AbortSignal } = {}
 ): Promise<void> {
-  if (options.signal?.aborted) throw abortedFailure();
+  if (options.signal?.aborted) throw abortedRepoFailure();
   const timeoutMs = options.timeoutMs ?? 30_000;
   const gitBinary = options.gitBinary || "git";
 
@@ -564,14 +564,14 @@ export async function fetchGitRepository(
   options: GitFetchOptions = {}
 ): Promise<{ commit: string }> {
   const signal = options.signal;
-  if (signal?.aborted) throw abortedFailure();
+  if (signal?.aborted) throw abortedRepoFailure();
   const maxBytes = options.maxBytes ?? 2 * 1024 * 1024 * 1024;
   const maxTransientBytes = options.maxTransientBytes ?? (maxBytes * 2.5);
   const timeoutMs = options.timeoutMs ?? 900_000;
   const deadline = Date.now() + timeoutMs;
   const gitBinary = options.gitBinary || "git";
   const remainingTimeout = () => {
-    if (signal?.aborted) throw abortedFailure();
+    if (signal?.aborted) throw abortedRepoFailure();
     const remain = deadline - Date.now();
     if (remain <= 0) throw failure("Git 请求超时，请检查网络后重试", "error.repo.network");
     return { timeoutMs: remain, gitBinary, quota: { dir: destinationDir, limit: maxTransientBytes }, ...(signal ? { signal } : {}) };
@@ -646,7 +646,7 @@ export async function fetchGitRepository(
     }
 
     await runGit(["checkout", "-q", "FETCH_HEAD"], destinationDir, remainingTimeout());
-    if (signal?.aborted) throw abortedFailure();
+    if (signal?.aborted) throw abortedRepoFailure();
 
     const rawSize = await getDirectorySize(destinationDir);
     if (rawSize > maxTransientBytes) {
@@ -654,7 +654,7 @@ export async function fetchGitRepository(
     }
 
     await rmWithRetry(join(destinationDir, ".git"));
-    if (signal?.aborted) throw abortedFailure();
+    if (signal?.aborted) throw abortedRepoFailure();
     const totalSize = await getDirectorySize(destinationDir);
     if (totalSize > maxBytes) {
       throw failure("仓库超过大小限制", "error.repo.tooLarge", { limit: maxBytes, actual: totalSize });

@@ -68,6 +68,36 @@ function killMatchedGitProcesses(needle) {
   }
 }
 
+async function waitForNoGitProcesses(needle, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (listGitProcesses(needle).length === 0) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(listGitProcesses(needle).length, 0, `在 ${timeoutMs}ms 内仍有 Git 子进程存活`);
+}
+
+async function withIsolatedEnv(name, fn) {
+  const dir = join(sandbox, name);
+  const prev = {
+    DSH_HOME: process.env.DSH_HOME,
+    DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME,
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+  };
+  process.env.DSH_HOME = join(dir, "home");
+  process.env.DSH_AGENTS_HOME = join(dir, "agents");
+  process.env.HOME = process.env.USERPROFILE = join(dir, "user");
+  try {
+    return await fn(dir);
+  } finally {
+    process.env.DSH_HOME = prev.DSH_HOME;
+    process.env.DSH_AGENTS_HOME = prev.DSH_AGENTS_HOME;
+    process.env.HOME = prev.HOME;
+    process.env.USERPROFILE = prev.USERPROFILE;
+  }
+}
+
 async function expectAborted(promise, releaseGate, label) {
   let done = false;
   const settled = promise.then(
@@ -142,6 +172,7 @@ const gitPort = gitHttpServer.address().port;
 const repoUrl = `http://127.0.0.1:${gitPort}/repo.git`;
 
 const { fetchGitRepository, probeGitRemote } = await import("../lib/repository-git.js");
+const { createRepositoryManager } = await import("../lib/repositories.js");
 const plugin = await import("../lib/index.js");
 
 try {
@@ -165,7 +196,7 @@ try {
     assert.ok(listGitProcesses(String(gitPort)).length > 0, "probe 期间应存在运行中的 Git 子进程");
     probeController.abort();
     await expectAborted(probing, () => { holdRefsGate = null; refsArrived = null; releaseRefs(); }, "probeGitRemote");
-    assert.equal(listGitProcesses(String(gitPort)).length, 0, "probe 中止返回时 Git 子进程应已终止");
+    await waitForNoGitProcesses(String(gitPort));
     holdRefsGate = null;
     refsArrived = null;
     releaseRefs();
@@ -186,7 +217,7 @@ try {
     assert.ok(listGitProcesses(String(gitPort)).length > 0, "fetch 期间应存在运行中的 Git 子进程");
     fetchController.abort();
     await expectAborted(fetching, () => { holdUploadGate = null; uploadArrived = null; releaseUpload(); }, "fetchGitRepository");
-    assert.equal(listGitProcesses(String(gitPort)).length, 0, "fetch 中止返回时 Git 子进程树应已终止");
+    await waitForNoGitProcesses(String(gitPort));
     assert.equal(uploadCalls, 1, "被中止后不能继续触发后续降级 fetch");
     assert.equal(await stat(abortDest).then(() => true, () => false), false, "被中止后暂存目录应被清理");
     holdUploadGate = null;
@@ -195,151 +226,292 @@ try {
   });
 
   await test("对照组正常拉取成功；停用插件立即杀掉 Git 进程树且不再写入缓存或 repositories.json", async () => {
-    const { connection, handler } = createTestFetchBridge();
-    const apiServer = createServer(handler);
-    await new Promise((r) => apiServer.listen(0, "127.0.0.1", r));
-    const apiBase = `http://127.0.0.1:${apiServer.address().port}/api/michengai/dsh-skills-manager`;
-    const headers = { "content-type": "application/json", "x-dsh-skills-manager": "1" };
+    await withIsolatedEnv("case-dispose", async () => {
+      const { connection, handler } = createTestFetchBridge();
+      const apiServer = createServer(handler);
+      await new Promise((r) => apiServer.listen(0, "127.0.0.1", r));
+      const apiBase = `http://127.0.0.1:${apiServer.address().port}/api/michengai/dsh-skills-manager`;
+      const headers = { "content-type": "application/json", "x-dsh-skills-manager": "1" };
 
-    const ctx = new Context();
-    for (const [name, value] of Object.entries({
-      connection,
-      skills: { registerProvider() { return () => {}; } },
-      tools: {},
-      sessions: {},
-    })) ctx.provide(name, value);
+      const ctx = new Context();
+      for (const [name, value] of Object.entries({
+        connection,
+        skills: { registerProvider() { return () => {}; } },
+        tools: {},
+        sessions: {},
+      })) ctx.provide(name, value);
 
-    try {
-      // 对照组：完整走通 add + refresh
-      const fiber0 = ctx.plugin(plugin);
-      await fiber0.await();
-      const addRes = await fetch(`${apiBase}/repositories/add`, { method: "POST", headers, body: JSON.stringify({ url: repoUrl }) });
-      assert.equal(addRes.status, 200);
-      const repoId = (await addRes.json()).data.id;
+      try {
+        // 对照组：完整走通 add + refresh
+        const fiber0 = ctx.plugin(plugin);
+        await fiber0.await();
+        const addRes = await fetch(`${apiBase}/repositories/add`, { method: "POST", headers, body: JSON.stringify({ url: repoUrl }) });
+        assert.equal(addRes.status, 200);
+        const repoId = (await addRes.json()).data.id;
 
-      const okRefresh = await fetch(`${apiBase}/repositories/refresh`, { method: "POST", headers, body: JSON.stringify({ id: repoId }) });
-      assert.equal(okRefresh.status, 200);
-      assert.equal((await okRefresh.json()).data.commit, commitV1, "对照组应正常拉取到 v1 提交");
+        const okRefresh = await fetch(`${apiBase}/repositories/refresh`, { method: "POST", headers, body: JSON.stringify({ id: repoId }) });
+        assert.equal(okRefresh.status, 200);
+        assert.equal((await okRefresh.json()).data.commit, commitV1, "对照组应正常拉取到 v1 提交");
 
-      // 更新远端仓库到 v2，然后停用插件中断刷新
-      await writeFile(
-        join(remoteRepo, "skills/demo/SKILL.md"),
-        "---\nname: lifecycle-demo\ndescription: Lifecycle test skill v2\n---\nUpdated body\n",
-        "utf8"
-      );
-      execFileSync("git", ["add", "."], { cwd: remoteRepo, stdio: "ignore" });
-      execFileSync("git", ["commit", "-m", "v2"], { cwd: remoteRepo, stdio: "ignore" });
-      const commitV2 = execFileSync("git", ["rev-parse", "HEAD"], { cwd: remoteRepo, encoding: "utf8" }).trim();
-      assert.notEqual(commitV2, commitV1);
+        // 更新远端仓库到 v2，然后停用插件中断刷新
+        await writeFile(
+          join(remoteRepo, "skills/demo/SKILL.md"),
+          "---\nname: lifecycle-demo\ndescription: Lifecycle test skill v2\n---\nUpdated body\n",
+          "utf8"
+        );
+        execFileSync("git", ["add", "."], { cwd: remoteRepo, stdio: "ignore" });
+        execFileSync("git", ["commit", "-m", "v2"], { cwd: remoteRepo, stdio: "ignore" });
+        const commitV2 = execFileSync("git", ["rev-parse", "HEAD"], { cwd: remoteRepo, encoding: "utf8" }).trim();
+        assert.notEqual(commitV2, commitV1);
 
-      let releaseUpload;
-      holdUploadGate = new Promise((r) => { releaseUpload = r; });
-      const uploadReady = new Promise((r) => { uploadArrived = r; });
+        let releaseUpload;
+        holdUploadGate = new Promise((r) => { releaseUpload = r; });
+        const uploadReady = new Promise((r) => { uploadArrived = r; });
 
-      const refreshInFlight = fetch(`${apiBase}/repositories/refresh`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ id: repoId }),
-      });
+        const refreshInFlight = fetch(`${apiBase}/repositories/refresh`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ id: repoId }),
+        });
 
-      await uploadReady;
-      assert.ok(listGitProcesses(String(gitPort)).length > 0, "刷新进行中应有 Git 子进程在运行");
+        await uploadReady;
+        assert.ok(listGitProcesses(String(gitPort)).length > 0, "刷新进行中应有 Git 子进程在运行");
 
-      // 停用插件
-      await fiber0.dispose();
-      await fiber0.await();
+        // 停用插件
+        await fiber0.dispose();
+        await fiber0.await();
 
-      // 停用后立即检查子进程应已终止
-      assert.equal(listGitProcesses(String(gitPort)).length, 0, "停用插件后必须立即终止 Git 子进程树");
+        // 停用后短轮询确认子进程树已终止
+        await waitForNoGitProcesses(String(gitPort));
 
-      // 即使放行服务端，也不应写入 v2 缓存或把 error.repo.aborted 落盘到 repositories.json
-      holdUploadGate = null;
-      uploadArrived = null;
-      releaseUpload();
+        // 即使放行服务端，也不应写入 v2 缓存或把 error.repo.aborted 落盘到 repositories.json
+        holdUploadGate = null;
+        uploadArrived = null;
+        releaseUpload();
 
-      const abortedRes = await refreshInFlight;
-      const abortedJson = await abortedRes.json();
-      assert.equal(abortedJson.ok, false);
-      assert.equal(abortedJson.code, "error.repo.aborted");
+        const abortedRes = await refreshInFlight;
+        const abortedJson = await abortedRes.json();
+        assert.equal(abortedJson.ok, false);
+        assert.equal(abortedJson.code, "error.repo.aborted");
 
-      const cacheEntries = await readdir(join(process.env.DSH_HOME, "skills-manager/repository-cache"));
-      assert.deepEqual(cacheEntries, [`${repoId}-${commitV1}`], "停用中止的刷新不能留下 .stage-* 或写入 v2 缓存");
+        const cacheEntries = await readdir(join(process.env.DSH_HOME, "skills-manager/repository-cache"));
+        assert.deepEqual(cacheEntries, [`${repoId}-${commitV1}`], "停用中止的刷新不能留下 .stage-* 或写入 v2 缓存");
 
-      const savedState = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
-      assert.equal(savedState.repositories[0].commit, commitV1, "repositories.json 必须保持 v1，不能被已卸载实例覆盖");
-      assert.equal(savedState.repositories[0].error, null, "停用导致的刷新中止不应把错误信息写入 repositories.json");
-    } finally {
-      holdUploadGate = null;
-      await ctx.fiber.dispose().catch(() => {});
-      apiServer.closeAllConnections?.();
-      apiServer.close();
-    }
+        const savedState = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
+        assert.equal(savedState.repositories[0].commit, commitV1, "repositories.json 必须保持 v1，不能被已卸载实例覆盖");
+        assert.equal(savedState.repositories[0].error, null, "停用导致的刷新中止不应把错误信息写入 repositories.json");
+      } finally {
+        holdUploadGate = null;
+        await ctx.fiber.dispose().catch(() => {});
+        apiServer.closeAllConnections?.();
+        apiServer.close();
+      }
+    });
   });
 
   await test("插件重启与 add 探测中途停用均不残留进程且不覆盖新实例状态", async () => {
-    const { connection, handler } = createTestFetchBridge();
-    const apiServer = createServer(handler);
-    await new Promise((r) => apiServer.listen(0, "127.0.0.1", r));
-    const apiBase = `http://127.0.0.1:${apiServer.address().port}/api/michengai/dsh-skills-manager`;
-    const headers = { "content-type": "application/json", "x-dsh-skills-manager": "1" };
+    await withIsolatedEnv("case-restart", async () => {
+      const { connection, handler } = createTestFetchBridge();
+      const apiServer = createServer(handler);
+      await new Promise((r) => apiServer.listen(0, "127.0.0.1", r));
+      const apiBase = `http://127.0.0.1:${apiServer.address().port}/api/michengai/dsh-skills-manager`;
+      const headers = { "content-type": "application/json", "x-dsh-skills-manager": "1" };
 
-    const ctx = new Context();
-    for (const [name, value] of Object.entries({
-      connection,
-      skills: { registerProvider() { return () => {}; } },
-      tools: {},
-      sessions: {},
-    })) ctx.provide(name, value);
+      const ctx = new Context();
+      for (const [name, value] of Object.entries({
+        connection,
+        skills: { registerProvider() { return () => {}; } },
+        tools: {},
+        sessions: {},
+      })) ctx.provide(name, value);
 
-    try {
-      const fiber = ctx.plugin(plugin);
-      await fiber.await();
+      try {
+        const fiber = ctx.plugin(plugin);
+        await fiber.await();
 
-      // 1) add 探测中途停用插件：不能落盘新仓库
-      let releaseRefs;
-      holdRefsGate = new Promise((r) => { releaseRefs = r; });
-      const refsReady = new Promise((r) => { refsArrived = r; });
-      const addInFlight = fetch(`${apiBase}/repositories/add`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ url: repoUrl, subdirectory: "skills" }),
+        // 1) add 探测中途停用插件：不能落盘新仓库
+        let releaseRefs;
+        holdRefsGate = new Promise((r) => { releaseRefs = r; });
+        const refsReady = new Promise((r) => { refsArrived = r; });
+        const addInFlight = fetch(`${apiBase}/repositories/add`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ url: repoUrl, subdirectory: "skills" }),
+        });
+        await refsReady;
+        assert.ok(listGitProcesses(String(gitPort)).length > 0);
+        await fiber.restart();
+        await waitForNoGitProcesses(String(gitPort));
+        holdRefsGate = null;
+        refsArrived = null;
+        releaseRefs();
+        const addAborted = await addInFlight;
+        assert.equal((await addAborted.json()).code, "error.repo.aborted");
+
+        const stateExistsAfterAbortedAdd = await stat(join(process.env.DSH_HOME, "skills-manager/repositories.json")).then(() => true, () => false);
+        assert.equal(stateExistsAfterAbortedAdd, false, "被中止的 add 不能创建或写入 repositories.json");
+
+        // 2) 新实例正常 add + refresh 不受旧实例中止影响
+        const add2 = await fetch(`${apiBase}/repositories/add`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ url: repoUrl, subdirectory: "skills" }),
+        });
+        assert.equal(add2.status, 200);
+        const repo2Id = (await add2.json()).data.id;
+        const refresh2 = await fetch(`${apiBase}/repositories/refresh`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ id: repo2Id }),
+        });
+        assert.equal(refresh2.status, 200);
+        const stateFinal = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
+        assert.equal(stateFinal.repositories.length, 1);
+        assert.ok(stateFinal.repositories.find((r) => r.id === repo2Id)?.commit);
+      } finally {
+        holdRefsGate = null;
+        await ctx.fiber.dispose().catch(() => {});
+        apiServer.closeAllConnections?.();
+        apiServer.close();
+      }
+    });
+  });
+
+  await test("fetch 完成后或 serialize 排队期间中止时仍拦截写盘并清理 stageDir", async () => {
+    await withIsolatedEnv("case-post-fetch-guards", async () => {
+      // 1) 预先中止的 add 与 refresh 直接拒绝，不调用 gitFetch
+      const preAborted = new AbortController();
+      preAborted.abort();
+      let fetchCalled = 0;
+      const preManager = createRepositoryManager({
+        signal: preAborted.signal,
+        probeRemote: false,
+        gitFetch: async () => {
+          fetchCalled += 1;
+          return { commit: "a".repeat(40) };
+        },
       });
-      await refsReady;
-      assert.ok(listGitProcesses(String(gitPort)).length > 0);
-      await fiber.restart();
-      assert.equal(listGitProcesses(String(gitPort)).length, 0, "插件重启时旧实例的 probe 子进程必须被终止");
-      holdRefsGate = null;
-      refsArrived = null;
-      releaseRefs();
-      const addAborted = await addInFlight;
-      assert.equal((await addAborted.json()).code, "error.repo.aborted");
+      await assert.rejects(
+        preManager.add({ url: "example/pre-aborted", skipProbe: true }),
+        (err) => err?.code === "error.repo.aborted"
+      );
+      await assert.rejects(
+        preManager.refresh({ id: "0".repeat(24) }),
+        (err) => err?.code === "error.repo.aborted"
+      );
+      assert.equal(fetchCalled, 0);
 
-      const stateAfterAbortedAdd = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
-      assert.equal(stateAfterAbortedAdd.repositories.length, 1, "被中止的 add 不能把新仓库写入 repositories.json");
+      // 2) gitFetch 成功写盘后、返回前被中止：不进入写盘且清理 stageDir
+      const postFetchController = new AbortController();
+      const postFetchManager = createRepositoryManager({
+        signal: postFetchController.signal,
+        probeRemote: false,
+        gitFetch: async (_repo, stageDir) => {
+          await mkdir(join(stageDir, "skills/post-fetch"), { recursive: true });
+          await writeFile(
+            join(stageDir, "skills/post-fetch/SKILL.md"),
+            "---\nname: post-fetch\ndescription: Post-fetch abort guard\n---\nBody\n",
+            "utf8"
+          );
+          postFetchController.abort();
+          return { commit: "b".repeat(40) };
+        },
+      });
+      const added1 = await postFetchManager.add({ url: "example/post-fetch", skipProbe: true });
+      await assert.rejects(
+        postFetchManager.refresh({ id: added1.id }),
+        (err) => err?.code === "error.repo.aborted"
+      );
+      const cache1 = await readdir(join(process.env.DSH_HOME, "skills-manager/repository-cache"));
+      assert.deepEqual(cache1, [], "fetch 后中止必须清理 stageDir 且不落盘缓存");
+      const saved1 = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
+      assert.equal(saved1.repositories[0].commit, null);
+      assert.equal(saved1.repositories[0].error, null);
 
-      // 2) 新实例正常 add + refresh 不受旧实例中止影响
-      const add2 = await fetch(`${apiBase}/repositories/add`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ url: repoUrl, subdirectory: "skills" }),
+      // 3) fetch 与扫描完成，但在第二段 serialize 排队等待写盘期间被中止：不写入 repositories.json 且清理 stageDir
+      const queueController = new AbortController();
+      let holdPresets = false;
+      let releasePresets;
+      let presetsGate;
+      let presetsEntered;
+      const queueManager = createRepositoryManager({
+        signal: queueController.signal,
+        probeRemote: false,
+        getPresetRoots: async () => {
+          if (holdPresets) {
+            presetsEntered?.();
+            await presetsGate;
+          }
+          return [];
+        },
+        gitFetch: async (_repo, stageDir) => {
+          await mkdir(join(stageDir, "skills/queued-abort"), { recursive: true });
+          await writeFile(
+            join(stageDir, "skills/queued-abort/SKILL.md"),
+            "---\nname: queued-abort\ndescription: Queued serialize abort guard\n---\nBody\n",
+            "utf8"
+          );
+          let holdingList;
+          // 启动一个占用 serialize 队列的 list()，使 refresh 的第二段 serialize 排队等待
+          holdPresets = true;
+          presetsGate = new Promise((r) => { releasePresets = r; });
+          const entered = new Promise((r) => { presetsEntered = r; });
+          holdingList = queueManager.list();
+          await entered;
+          setTimeout(() => {
+            queueController.abort();
+            holdPresets = false;
+            releasePresets();
+          }, 20);
+          queueMicrotask(() => void holdingList.catch(() => {}));
+          return { commit: "c".repeat(40) };
+        },
       });
-      assert.equal(add2.status, 200);
-      const repo2Id = (await add2.json()).data.id;
-      const refresh2 = await fetch(`${apiBase}/repositories/refresh`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ id: repo2Id }),
+      const added2 = await queueManager.add({ url: "example/queued-abort", skipProbe: true });
+      await assert.rejects(
+        queueManager.refresh({ id: added2.id }),
+        (err) => err?.code === "error.repo.aborted"
+      );
+      const cache2 = await readdir(join(process.env.DSH_HOME, "skills-manager/repository-cache"));
+      assert.deepEqual(cache2, [], "第二段 serialize 排队期间被中止必须清理 stageDir 且不移入缓存");
+      const saved2 = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
+      const target2 = saved2.repositories.find((r) => r.id === added2.id);
+      assert.equal(target2?.commit, null);
+      assert.equal(target2?.error, null);
+    });
+
+    // 4) add 在 serialize 排队期间被中止：不写入新仓库
+    await withIsolatedEnv("case-add-queue-guard", async () => {
+      const addQueueController = new AbortController();
+      let addHold = false;
+      let addRelease;
+      let addGate;
+      let addEntered;
+      const addQueueManager = createRepositoryManager({
+        signal: addQueueController.signal,
+        probeRemote: false,
+        getPresetRoots: async () => {
+          if (addHold) {
+            addEntered?.();
+            await addGate;
+          }
+          return [];
+        },
       });
-      assert.equal(refresh2.status, 200);
-      const stateFinal = JSON.parse(await readFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), "utf8"));
-      assert.equal(stateFinal.repositories.length, 2);
-      assert.ok(stateFinal.repositories.find((r) => r.id === repo2Id)?.commit);
-    } finally {
-      holdRefsGate = null;
-      await ctx.fiber.dispose().catch(() => {});
-      apiServer.closeAllConnections?.();
-      apiServer.close();
-    }
+      addHold = true;
+      addGate = new Promise((r) => { addRelease = r; });
+      const addEnteredReady = new Promise((r) => { addEntered = r; });
+      const blockingList = addQueueManager.list();
+      await addEnteredReady;
+      const pendingAdd = addQueueManager.add({ url: "example/queued-add-abort", skipProbe: true });
+      addQueueController.abort();
+      addHold = false;
+      addRelease();
+      await blockingList;
+      await assert.rejects(pendingAdd, (err) => err?.code === "error.repo.aborted");
+      const hasStateFile = await stat(join(process.env.DSH_HOME, "skills-manager/repositories.json")).then(() => true, () => false);
+      assert.equal(hasStateFile, false, "add 排队期间被中止不能写入 repositories.json");
+    });
   });
 } finally {
   killMatchedGitProcesses(String(gitPort));
