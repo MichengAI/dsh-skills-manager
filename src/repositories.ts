@@ -782,11 +782,13 @@ export function createRepositoryManager({
         scanError = { code: error.code || "error.repo.invalid", error: error.message };
       }
       return serialize(async () => {
-        const data = await read(), current = repository(data, id);
-        if (isAborted()) {
+        const abortIfDisposed = async () => {
+          if (!isAborted()) return;
           await removeStage();
           throw abortedRepoFailure();
-        }
+        };
+        const data = await read(), current = repository(data, id);
+        await abortIfDisposed();
         if (refreshVersions.get(id) !== version) {
           await removeStage();
           return current;
@@ -797,13 +799,17 @@ export function createRepositoryManager({
         }
         if (scanError) {
           await removeStage();
+          if (isAborted()) throw abortedRepoFailure();
           current.error = scanError;
         } else {
-          if (await fs.stat(stageDir).then(() => true, () => false)) {
+          const hasStage = await fs.stat(stageDir).then(() => true, () => false);
+          await abortIfDisposed();
+          if (hasStage) {
             const targetDir = join(dir, `${current.id}-${commit}`);
             await fs.rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
             await fs.rename(stageDir, targetDir);
           }
+          if (isAborted()) throw abortedRepoFailure();
           Object.assign(current, { skills, commit, refreshedAt: new Date().toISOString(), error: null });
         }
         await write(data);
