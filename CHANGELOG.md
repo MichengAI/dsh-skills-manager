@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.8] - 2026-12-07
+
+### DeepSeek Harness 0.2.3-alpha.4 Host Compatibility
+
+- **DeepSeek Harness 0.2.3-alpha.4 host support**: verified and aligned compatibility with official host `0.2.3-alpha.4` (supporting `0.2.2-rc.1` through `0.2.3-alpha.4`), ensuring stable skill management across the latest Web and Desktop host runtimes.
+
+### Abort In-Flight Git Repository Fetches on Plugin Disable
+
+- **Stop active Git operations when disabling the plugin**: disabling or unloading Skills Manager now immediately aborts any ongoing remote repository checks and Git fetches, cleans up temporary staging directories instead of continuing in the background or writing to local repository cache and state files, and returns a clear localized cancellation message (#106).
+
 ## [1.5.7] - 2026-12-01
 
 ### Symlink & Junction Support for User Roots, Directory Picker, and Local Imports
