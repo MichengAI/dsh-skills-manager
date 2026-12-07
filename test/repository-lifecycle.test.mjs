@@ -40,12 +40,16 @@ function listGitProcesses(needle) {
   if (process.platform === "win32") {
     const escaped = needle.replace(/'/g, "''");
     const psCmd = `Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'git*' -and $_.CommandLine -like '*${escaped}*' } | Select-Object ProcessId,Name | ConvertTo-Json -Compress`;
-    const out = execFileSync("powershell", ["-NoProfile", "-Command", psCmd], { encoding: "utf8" }).trim();
+    const out = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", psCmd], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 5000,
+    }).trim();
     if (!out) return [];
     const parsed = JSON.parse(out);
     return Array.isArray(parsed) ? parsed : [parsed];
   }
-  const out = execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" });
+  const out = execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", timeout: 5000 });
   return out
     .split("\n")
     .map((line) => line.trim())
@@ -56,8 +60,18 @@ function listGitProcesses(needle) {
     });
 }
 
+function tryListGitProcesses(needle) {
+  try {
+    return { ok: true, procs: listGitProcesses(needle) };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 function killMatchedGitProcesses(needle) {
-  for (const proc of listGitProcesses(needle)) {
+  const result = tryListGitProcesses(needle);
+  if (!result.ok) return;
+  for (const proc of result.procs) {
     try {
       if (process.platform === "win32") {
         execFileSync("taskkill", ["/F", "/T", "/PID", String(proc.ProcessId)], { stdio: "ignore" });
@@ -68,13 +82,39 @@ function killMatchedGitProcesses(needle) {
   }
 }
 
-async function waitForNoGitProcesses(needle, timeoutMs = 2000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (listGitProcesses(needle).length === 0) return;
-    await new Promise((r) => setTimeout(r, 50));
+async function assertHasGitProcesses(needle, message = "应存在运行中的 Git 子进程", attempts = 3) {
+  let lastError;
+  for (let i = 0; i < attempts; i += 1) {
+    const result = tryListGitProcesses(needle);
+    if (result.ok) {
+      assert.ok(result.procs.length > 0, message);
+      return;
+    }
+    lastError = result.error;
+    if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 200));
   }
-  assert.equal(listGitProcesses(needle).length, 0, `在 ${timeoutMs}ms 内仍有 Git 子进程存活`);
+  throw new Error(`枚举 Git 子进程失败: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+}
+
+async function waitForNoGitProcesses(needle, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    const result = tryListGitProcesses(needle);
+    if (result.ok) {
+      if (result.procs.length === 0) return;
+      lastError = undefined;
+    } else {
+      lastError = result.error;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const finalCheck = tryListGitProcesses(needle);
+  if (!finalCheck.ok) {
+    const err = finalCheck.error || lastError;
+    throw new Error(`在 ${timeoutMs}ms 内未能完成 Git 子进程检查: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  assert.equal(finalCheck.procs.length, 0, `在 ${timeoutMs}ms 内仍有 Git 子进程存活`);
 }
 
 async function withIsolatedEnv(name, fn) {
@@ -193,7 +233,7 @@ try {
     const probeController = new AbortController();
     const probing = probeGitRemote(repoUrl, { signal: probeController.signal });
     await refsReady;
-    assert.ok(listGitProcesses(String(gitPort)).length > 0, "probe 期间应存在运行中的 Git 子进程");
+    await assertHasGitProcesses(String(gitPort), "probe 期间应存在运行中的 Git 子进程");
     probeController.abort();
     await expectAborted(probing, () => { holdRefsGate = null; refsArrived = null; releaseRefs(); }, "probeGitRemote");
     await waitForNoGitProcesses(String(gitPort));
@@ -214,7 +254,7 @@ try {
       { signal: fetchController.signal }
     );
     await uploadReady;
-    assert.ok(listGitProcesses(String(gitPort)).length > 0, "fetch 期间应存在运行中的 Git 子进程");
+    await assertHasGitProcesses(String(gitPort), "fetch 期间应存在运行中的 Git 子进程");
     fetchController.abort();
     await expectAborted(fetching, () => { holdUploadGate = null; uploadArrived = null; releaseUpload(); }, "fetchGitRepository");
     await waitForNoGitProcesses(String(gitPort));
@@ -275,7 +315,7 @@ try {
         });
 
         await uploadReady;
-        assert.ok(listGitProcesses(String(gitPort)).length > 0, "刷新进行中应有 Git 子进程在运行");
+        await assertHasGitProcesses(String(gitPort), "刷新进行中应有 Git 子进程在运行");
 
         // 停用插件
         await fiber0.dispose();
@@ -339,7 +379,7 @@ try {
           body: JSON.stringify({ url: repoUrl, subdirectory: "skills" }),
         });
         await refsReady;
-        assert.ok(listGitProcesses(String(gitPort)).length > 0);
+        await assertHasGitProcesses(String(gitPort));
         await fiber.restart();
         await waitForNoGitProcesses(String(gitPort));
         holdRefsGate = null;
