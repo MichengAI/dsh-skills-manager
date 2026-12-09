@@ -196,7 +196,15 @@ try {
   }
   const find = (predicate) => nodes().find(predicate);
   const rows = () => nodes().filter((node) => node.props.className === "dssm-name").map((node) => node.children[0]);
-  const settle = async () => { render(); effects.splice(0).forEach((effect) => effect()); await tick(); await tick(); render(); };
+  const viewCleanups = [];
+  const settle = async () => {
+    render();
+    effects.splice(0).forEach((effect) => {
+      const cleanup = effect();
+      if (typeof cleanup === "function") viewCleanups.push(cleanup);
+    });
+    await tick(); await tick(); render();
+  };
   const tab = async (name) => {
     const tabs = find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items));
     const option = tabs.props.items.find((item) => item.label === name || (Array.isArray(item.label) && item.label.includes(name)));
@@ -581,25 +589,23 @@ try {
   for (const cleanup of effectCleanups) cleanup();
   assert.equal(workspaceListListeners.size, 0, "销毁插件时取消工作区列表订阅");
 
-  // 13. 降级宿主（无 getSnapshot 且 subscribe 不返回清理函数）仍能触发刷新且卸载不报错。
+  // 13. 降级宿主（无 getSnapshot 且 subscribe 不返回清理函数）仍能触发刷新；未返回 unsub 时不向宿主注册清理函数，且视图卸载后不再请求。
   const noSnapshotListeners = new Set();
-  const fallbackCleanups = [];
+  let fallbackEffectCalls = 0;
   client.apply({
-    effect() {},
+    effect(_cleanupFn, label) { if (label === "skills-manager: workspace list sync") fallbackEffectCalls++; },
     inject(deps, fn) {
       if (Array.isArray(deps) && deps.includes("workspaces")) {
         fn({
           workspaces: { list: { subscribe(listener) { noSnapshotListeners.add(listener); } } },
-          effect(cleanupFn) {
-            const cleanup = cleanupFn?.();
-            if (typeof cleanup === "function") fallbackCleanups.push(cleanup);
-          },
+          effect() { fallbackEffectCalls++; },
         });
       }
     },
     slots: { inject(name, fn) { fn(); }, register() {} },
   });
   assert.equal(noSnapshotListeners.size, 1, "无 getSnapshot 时仍注册 workspaces.list 订阅");
+  assert.equal(fallbackEffectCalls, 0, "subscribe 返回非函数时不向宿主注册清理函数");
   // 多实例同时挂载在项目页时同步均生效；卸载其中一例不影响另一例继续同步。
   const secondOuter = [], secondInner = [];
   let secondMountedKey;
@@ -633,7 +639,11 @@ try {
   for (const listener of [...noSnapshotListeners]) listener();
   await settle();
   assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsAfterSecondUnmount + 1, "卸载第二实例后首实例仍能继续同步（无 getSnapshot 降级模式）");
-  assert.doesNotThrow(() => { for (const cleanup of fallbackCleanups) cleanup(); }, "subscribe 返回非函数时插件销毁不抛错");
+  viewCleanups.splice(0).forEach((cleanup) => cleanup());
+  const listCallsAfterAllUnmount = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  for (const listener of [...noSnapshotListeners]) listener();
+  await tick(); await tick();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsAfterAllUnmount, "所有视图卸载后即使宿主未返回取消函数也不再请求 /workspaces");
 
   // 14. 词典不残留已废弃的工作区明细文案键。
   assert.equal("workspace.missing" in client.DICT.zh, false, "移除未使用的 zh.workspace.missing");
