@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.9] - 2026-12-10
+
+### Hide Deleted Workspaces in Project Skills Selector
+
+- **Exclude unavailable workspaces from the Project Skills dropdown**: the workspace selector on the Project Skills page now lists only available registered workspaces and performs duplicate-name path disambiguation only across visible entries, preventing deleted directories from lingering as disabled options (#108). When all registered workspaces are unavailable, the empty-state notice remains shown cleanly.
+- **Sync workspace deletions from the host sidebar in real time**: subscribed to the host `workspaces.list` store with signature deduplication (ignoring session-only updates) so removing a workspace from the DSH sidebar immediately updates an already-open Project Skills view, falls back to a remaining available workspace, and clears stale detail caches for removed paths (#108).
+
 ## [1.5.8] - 2026-12-07
 
 ### DeepSeek Harness 0.2.3-alpha.4 Host Compatibility
