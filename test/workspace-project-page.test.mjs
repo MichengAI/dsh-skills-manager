@@ -537,8 +537,109 @@ try {
   await choose("D:/work/alpha/packages/web");
   assert.equal(calls.filter(call => call.url.endsWith("/workspace-skills")).length, skillCallsBeforeReadd + 1, "重新加回工作区后重新请求详情，不用被删前旧缓存");
 
+  // 12. 全局页无弹窗时不响应工作区订阅；回收站与创建/导入弹窗打开时同步刷新列表。
+  await tab("全局技能");
+  const baseModelItems = workspaceModelSnapshot.items.slice();
+  const withoutAlphaModelItems = baseModelItems.filter(item => item.workspaceId !== "ws-a");
+  const listCallsOnGlobal = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  workspaces.splice(0, 1);
+  emitWorkspaceModel({ items: withoutAlphaModelItems, archivedSessionIds: [] });
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsOnGlobal, "全局页无弹窗时忽略工作区变更通知");
+
+  const openMenuAction = async (actionId) => {
+    const addBtn = find(node => (node.props["aria-label"] === t("btn.add") || node.props["aria-label"] === t("btn.create")) && node.props.onClick);
+    addBtn.props.onClick(actionId);
+    await settle();
+  };
+  await openMenuAction("create");
+  const listCallsBeforeCreateEmit = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  workspaces.unshift(originalWorkspaces[0]);
+  emitWorkspaceModel({ items: baseModelItems, archivedSessionIds: [] });
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeCreateEmit + 1, "打开创建弹窗时同步工作区列表变更");
+  find(node => node.children.includes(t("btn.cancel")) && node.props.onClick).props.onClick();
+  await settle();
+
+  await openMenuAction("import");
+  const listCallsBeforeImportEmit = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  workspaces.splice(0, 1);
+  emitWorkspaceModel({ items: withoutAlphaModelItems, archivedSessionIds: [] });
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeImportEmit + 1, "打开导入弹窗时同步工作区列表变更");
+  find(node => node.children.includes(t("btn.cancel")) && node.props.onClick).props.onClick();
+  await settle();
+
+  await tab("回收站");
+  const listCallsBeforeTrashEmit = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  workspaces.unshift(originalWorkspaces[0]);
+  emitWorkspaceModel({ items: baseModelItems, archivedSessionIds: [] });
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeTrashEmit + 1, "停留在回收站页签时同步工作区列表变更");
+  await tab("项目技能");
+
   for (const cleanup of effectCleanups) cleanup();
   assert.equal(workspaceListListeners.size, 0, "销毁插件时取消工作区列表订阅");
+
+  // 13. 降级宿主（无 getSnapshot 且 subscribe 不返回清理函数）仍能触发刷新且卸载不报错。
+  const noSnapshotListeners = new Set();
+  const fallbackCleanups = [];
+  client.apply({
+    effect() {},
+    inject(deps, fn) {
+      if (Array.isArray(deps) && deps.includes("workspaces")) {
+        fn({
+          workspaces: { list: { subscribe(listener) { noSnapshotListeners.add(listener); } } },
+          effect(cleanupFn) {
+            const cleanup = cleanupFn?.();
+            if (typeof cleanup === "function") fallbackCleanups.push(cleanup);
+          },
+        });
+      }
+    },
+    slots: { inject(name, fn) { fn(); }, register() {} },
+  });
+  assert.equal(noSnapshotListeners.size, 1, "无 getSnapshot 时仍注册 workspaces.list 订阅");
+  // 多实例同时挂载在项目页时同步均生效；卸载其中一例不影响另一例继续同步。
+  const secondOuter = [], secondInner = [];
+  let secondMountedKey;
+  const renderSecond = () => {
+    state = secondOuter; cursor = 0;
+    const view = component({ t, useSessions: (selector) => selector({ current: currentSession }) });
+    if (secondMountedKey !== view.props.key) { secondMountedKey = view.props.key; secondInner.length = 0; }
+    state = secondInner; cursor = 0;
+    return view.type(view.props);
+  };
+  let secondTree = renderSecond();
+  const secondCleanups = effects.splice(0).map((effect) => effect()).filter((fn) => typeof fn === "function");
+  await tick(); await tick();
+  secondTree = renderSecond();
+  const secondTabs = nodes(secondTree).find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items));
+  const secondProjectTab = secondTabs.props.items.find((item) => Array.isArray(item.label) && item.label.includes("项目技能"));
+  secondTabs.props.onChange(secondProjectTab.value);
+  secondTree = renderSecond();
+  effects.splice(0).map((effect) => effect()).forEach((fn) => { if (typeof fn === "function") secondCleanups.push(fn); });
+  await tick(); await tick();
+
+  const listCallsBeforeMultiEmit = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  for (const listener of [...noSnapshotListeners]) listener();
+  await settle();
+  secondTree = renderSecond();
+  await tick(); await tick();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeMultiEmit + 2, "多实例同时挂载时所有实例均收到工作区变更通知");
+
+  secondCleanups.forEach((cleanup) => cleanup());
+  const listCallsAfterSecondUnmount = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  for (const listener of [...noSnapshotListeners]) listener();
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsAfterSecondUnmount + 1, "卸载第二实例后首实例仍能继续同步（无 getSnapshot 降级模式）");
+  assert.doesNotThrow(() => { for (const cleanup of fallbackCleanups) cleanup(); }, "subscribe 返回非函数时插件销毁不抛错");
+
+  // 14. 词典不残留已废弃的工作区明细文案键。
+  assert.equal("workspace.missing" in client.DICT.zh, false, "移除未使用的 zh.workspace.missing");
+  assert.equal("workspace.unreadable" in client.DICT.zh, false, "移除未使用的 zh.workspace.unreadable");
+  assert.equal("workspace.missing" in client.DICT.en, false, "移除未使用的 en.workspace.missing");
+  assert.equal("workspace.unreadable" in client.DICT.en, false, "移除未使用的 en.workspace.unreadable");
 
   assertSourceCleanup();
   console.log("项目页：顶部工作区选择、所选项取数、带工作区操作、搜索与失败处理均通过");
