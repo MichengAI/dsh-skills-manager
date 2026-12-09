@@ -101,7 +101,39 @@ try {
     }
     throw new Error("unexpected require: " + id);
   });
-  client.apply({ effect() {}, slots: { inject(name, fn) { fn(); }, register(options, fn) { component = fn; } } });
+  const workspaceListListeners = new Set();
+  const effectCleanups = [];
+  let workspaceModelSnapshot = {
+    items: [
+      { workspaceId: "ws-a", path: "D:/work/alpha", title: "alpha", sessionIds: [] },
+      { workspaceId: "ws-b", path: "D:/work/beta", title: "beta", sessionIds: [] },
+      { workspaceId: "ws-g", path: "D:/work/ghost", title: "ghost", sessionIds: [] },
+    ],
+    archivedSessionIds: [],
+  };
+  const workspaceModel = {
+    subscribe(fn) { workspaceListListeners.add(fn); return () => workspaceListListeners.delete(fn); },
+    getSnapshot() { return workspaceModelSnapshot; },
+  };
+  const emitWorkspaceModel = (next) => {
+    workspaceModelSnapshot = next;
+    for (const fn of [...workspaceListListeners]) fn();
+  };
+  client.apply({
+    effect() {},
+    inject(deps, fn) {
+      if (Array.isArray(deps) && deps.includes("workspaces")) {
+        fn({
+          workspaces: { list: workspaceModel },
+          effect(cleanupFn) {
+            const cleanup = cleanupFn?.();
+            if (typeof cleanup === "function") effectCleanups.push(cleanup);
+          },
+        });
+      }
+    },
+    slots: { inject(name, fn) { fn(); }, register(options, fn) { component = fn; } },
+  });
   const t = (key, params = {}) => (client.DICT.zh[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? "{" + name + "}"));
   let tree, currentSession = undefined;
   function render() {
@@ -196,9 +228,8 @@ try {
   assert.equal(currentSession, undefined);
   assert.ok(picker(), "顶部有工作区下拉");
   assert.equal(workspaceGroups().length, 0, "不再有外层工作区折叠");
-  assert.deepEqual(picker().props.options.map(o => o.value), workspaces.map(w => w.registeredPaths[0]), "包括空工作区和不可用工作区");
-  assert.equal(picker().props.options.find(o => o.value === "D:/work/ghost").disabled, true);
-  assert.ok(picker().props.options.find(o => o.value === "D:/work/ghost").label.includes(t("workspace.unavailable")));
+  assert.deepEqual(picker().props.options.map(o => o.value), ["D:/work/alpha/packages/web", "D:/work/beta"], "下拉列表只显示可用工作区，隐藏已删除或不可用工作区");
+  assert.equal(picker().props.options.some(o => o.value === "D:/work/ghost"), false, "不可用工作区不显示在项目技能下拉列表中");
   assert.deepEqual(rows(), ["alpha-one", "alpha-two"]);
   const scans = calls.filter(c => c.url.endsWith("/workspace-skills"));
   assert.equal(scans.length, 1);
@@ -410,11 +441,15 @@ try {
   assert.equal(find(node => node.props.role === "alert" && textOf(node).includes("stale list failure")), undefined);
   holdLists = false;
 
-  // 重名用登记路径区分；失效/删除回落可用项，不请求失效路径。
+  // 重名用登记路径区分（仅统计可用工作区，不被已删除同名项污染）；失效/删除回落可用项，不请求失效路径。
   const originalWorkspaces = workspaces.slice();
   workspaces.push({ name: "alpha", path: "D:/work/other", registeredPaths: ["D:/work/other"], available: false, skillCount: 0 });
   await refreshProjects();
-  assert.ok(picker().props.options.filter(option => option.label.startsWith("alpha")).every(option => option.label.includes(option.value)), "重名选项附登记路径");
+  assert.equal(picker().props.options.find(option => option.value === "D:/work/alpha/packages/web").label, "alpha", "不可用同名项不触发可见项路径消歧");
+  workspaces.push({ name: "alpha", path: "D:/work/alpha-copy", registeredPaths: ["D:/work/alpha-copy"], available: true, skillCount: 0 });
+  await refreshProjects();
+  assert.ok(picker().props.options.filter(option => option.label.startsWith("alpha")).every(option => option.label.includes(option.value)), "多个可用重名选项附登记路径");
+  workspaces.pop();
   const beforeInvalid = calls.filter(call => call.url.endsWith("/workspace-skills")).length;
   workspaces[0] = { ...workspaces[0], available: false };
   await refreshProjects();
@@ -424,6 +459,8 @@ try {
   workspaces.splice(0, workspaces.length, originalWorkspaces[2]);
   const beforeNoUsable = calls.filter(call => call.url.endsWith("/workspace-skills")).length;
   await refreshProjects();
+  assert.deepEqual(picker().props.options, [], "全部工作区不可用时下拉列表为空");
+  assert.equal(picker().props.disabled, true, "没有可用工作区时禁用下拉");
   assert.equal(picker().props.value, "");
   assert.ok(find(node => node.children.includes(t("workspace.unavailable"))));
   assert.equal(calls.filter(call => call.url.endsWith("/workspace-skills")).length, beforeNoUsable);
@@ -465,6 +502,43 @@ try {
   globalThis.fetch = previous;
   await refreshProjects();
   assert.deepEqual(rows(), ["alpha-one", "alpha-two"], "列表失败后可刷新恢复");
+
+  // 11. 宿主侧栏删除工作区时，项目页停留在原地也应自动同步移除并回落到剩余可用工作区。
+  assert.equal(workspaceListListeners.size, 1, "订阅宿主 workspaces.list 变更");
+  const listCallsBeforeSession = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  emitWorkspaceModel({ ...workspaceModelSnapshot, archivedSessionIds: ["sess-1"] });
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeSession, "仅归档会话不变更工作区列表时不重复拉取");
+
+  const listCallsBeforeDelete = calls.filter(call => call.url.endsWith("/workspaces")).length;
+  workspaces.splice(0, 1);
+  emitWorkspaceModel({
+    items: workspaceModelSnapshot.items.filter(item => item.workspaceId !== "ws-a"),
+    archivedSessionIds: ["sess-1"],
+  });
+  await settle();
+  await tick(); await tick(); render();
+  assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeDelete + 1, "删除工作区后自动刷新工作区列表");
+  assert.deepEqual(picker().props.options.map(o => o.value), ["D:/work/beta"], "被删工作区不再出现在下拉列表");
+  assert.equal(picker().props.value, "D:/work/beta", "选中项被删后自动回落到剩余可用工作区");
+
+  // 重新加回 alpha 时，此前已删除工作区的详情缓存应已清理，选回时重新拉取而非复用旧缓存。
+  const skillCallsBeforeReadd = calls.filter(call => call.url.endsWith("/workspace-skills")).length;
+  workspaces.unshift(originalWorkspaces[0]);
+  emitWorkspaceModel({
+    items: [
+      { workspaceId: "ws-a", path: "D:/work/alpha", title: "alpha", sessionIds: [] },
+      ...workspaceModelSnapshot.items,
+    ],
+    archivedSessionIds: ["sess-1"],
+  });
+  await settle();
+  await tick(); await tick(); render();
+  await choose("D:/work/alpha/packages/web");
+  assert.equal(calls.filter(call => call.url.endsWith("/workspace-skills")).length, skillCallsBeforeReadd + 1, "重新加回工作区后重新请求详情，不用被删前旧缓存");
+
+  for (const cleanup of effectCleanups) cleanup();
+  assert.equal(workspaceListListeners.size, 0, "销毁插件时取消工作区列表订阅");
 
   assertSourceCleanup();
   console.log("项目页：顶部工作区选择、所选项取数、带工作区操作、搜索与失败处理均通过");

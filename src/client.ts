@@ -697,6 +697,21 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var workspaceRequests = react.useRef<Record<string, number>>({});
       var workspaceEpoch = react.useRef(0);
       react.useEffect(function () { return function () { workspaceEpoch.current++; }; }, []);
+      var liveWorkspaceSyncRef = react.useRef<{ scope: string; modal: ModalState; loadWorkspaces: (readSelected?: boolean, forceDetail?: boolean) => Promise<unknown> }>({
+        scope: scope,
+        modal: modal,
+        loadWorkspaces: function () { return Promise.resolve([]); },
+      });
+      react.useEffect(function () {
+        function onWorkspaceRegistryChange() {
+          var current = liveWorkspaceSyncRef.current;
+          if (current.scope === "project" || current.scope === "trash" || current.modal === "create" || current.modal === "import") {
+            current.loadWorkspaces(current.scope === "project");
+          }
+        }
+        workspaceListeners.add(onWorkspaceRegistryChange);
+        return function () { workspaceListeners.delete(onWorkspaceRegistryChange); };
+      }, []);
       function refresh(silent: boolean) { if (!silent) setSnapshot({ loading: true, error: null, data: snapshot.data }); return sessionApi("/state").then(function (data) { setSnapshot({ loading: false, error: null, data: data }); return data; }).catch(function (error) { setSnapshot({ loading: false, error: translateError(t, error), data: snapshot.data }); }); }
       react.useEffect(function () { refresh(false); }, []);
       function post<K extends keyof ApiRoutes>(path: K, body: unknown, successKey?: string | null, successParams?: object): Promise<ApiRoutes[K]> { if (inflightRef.current) return Promise.reject({ error: "operation already in progress" }); inflightRef.current = true; setBusy(true); setResult(null); return sessionApi(path, { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(body || {}) }).then(function (data) { setResult({ ok: true, text: successKey ? t(successKey, successParams || data || {}) : t("result.updated") }); var scopedWorkspace = body && typeof (body as { workspace?: unknown }).workspace === "string" ? (body as { workspace: string }).workspace : ""; return Promise.all([refresh(true), scopedWorkspace ? loadWorkspaceDetail(scopedWorkspace) : null]).then(function () { return data; }); }).catch(function (error) { setResult({ ok: false, text: t("error.action", { error: translateError(t, error) }) }); throw error; }).finally(function () { inflightRef.current = false; setBusy(false); }); }
@@ -830,6 +845,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var filteredOptionsRoots = roots.filter(function (r) { return (r.skills || []).length > 0; });
       var activeSource = scope !== "project" && filteredOptionsRoots.some(function (root) { return root.key === source; }) ? source : "";
       function workspacePath(row: ApiRoutes["/workspaces"]["items"][number]) { return row.registeredPaths[0] || ""; }
+      var availableWorkspaces = workspaceRows.filter(function (row) { return row.available && !!workspacePath(row); });
       function selectWorkspace(path: string) {
         if (!workspaceRows.some(function (row) { return row.available && workspacePath(row) === path; })) return;
         selectedWorkspaceRef.current = path;
@@ -845,6 +861,18 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
           var items = listed.items || [];
           setWorkspaceRows(items);
           setWorkspaceList({ loading: false, error: null });
+          // 清理已移除工作区的详情缓存，避免重新加回同一路径时复用旧状态。
+          var validPaths: Record<string, boolean> = {};
+          items.forEach(function (row) { var p = workspacePath(row); if (p) validPaths[p] = true; });
+          setWorkspaceDetails(function (previous) {
+            var next: Record<string, { loading: boolean; error: string | null; roots: RootView[] }> = {};
+            var changed = false;
+            Object.keys(previous).forEach(function (key) {
+              if (validPaths[key]) next[key] = previous[key];
+              else changed = true;
+            });
+            return changed ? next : previous;
+          });
           var selected = items.find(function (row) { return row.available && workspacePath(row) === selectedWorkspaceRef.current; }) || items.find(function (row) { return row.available && workspacePath(row); });
           var path = selected ? workspacePath(selected) : "";
           selectedWorkspaceRef.current = path;
@@ -860,6 +888,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
           return [];
         });
       }
+      liveWorkspaceSyncRef.current = { scope: scope, modal: modal, loadWorkspaces: loadWorkspaces };
       // 只读所选登记路径：详情按路径缓存，操作完成后只重新读取原工作区。
       function loadWorkspaceDetail(path: string) {
         var epoch = workspaceEpoch.current, request = (workspaceRequests.current[path] || 0) + 1;
@@ -1501,7 +1530,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         else if (actionVal === "root-path") openRootPathPicker();
       }
 
-      var skillControls = [ scope === "project" ? null : h("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function (item) { return h("div", { key: item[1], className: "dssm-stat" }, h("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), "")); })), scope === "project" || enabledDescriptionTokens < 1 ? null : h("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "≈" + enabledDescriptionTokens.toLocaleString(t("format.locale"))), h("span", { className: "dssm-token-summary-text" }, t("token.summaryLabel"))), h("div", { key: "filters", className: "dssm-filters" }, scope === "project" ? null : h("div", { className: "dssm-source-filter" }, h(SourceSelect, { value: activeSource, label: t("filter.source"), options: options, onChange: setSource })), h("div", { className: "dssm-status-filter" }, h(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })), scope === "project" ? h("div", { className: "dssm-project-filter" }, h(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !workspaceRows.length, options: workspaceRows.map(function (row) { return { value: workspacePath(row), label: row.name + (!row.available ? " · " + (row.errorCode === "ENOENT" || row.errorCode === "ENOTDIR" ? t("workspace.missing") : (row.errorCode === "EACCES" || row.errorCode === "EPERM" ? t("workspace.unreadable") : t("workspace.unavailable"))) : "") + (workspaceRows.filter(function (other) { return other.name === row.name; }).length > 1 ? " · " + workspacePath(row) : ""), disabled: !row.available || !workspacePath(row) }; }), onChange: selectWorkspace })) : null, h(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }),
+      var skillControls = [ scope === "project" ? null : h("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function (item) { return h("div", { key: item[1], className: "dssm-stat" }, h("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), "")); })), scope === "project" || enabledDescriptionTokens < 1 ? null : h("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "≈" + enabledDescriptionTokens.toLocaleString(t("format.locale"))), h("span", { className: "dssm-token-summary-text" }, t("token.summaryLabel"))), h("div", { key: "filters", className: "dssm-filters" }, scope === "project" ? null : h("div", { className: "dssm-source-filter" }, h(SourceSelect, { value: activeSource, label: t("filter.source"), options: options, onChange: setSource })), h("div", { className: "dssm-status-filter" }, h(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })), scope === "project" ? h("div", { className: "dssm-project-filter" }, h(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !availableWorkspaces.length, options: availableWorkspaces.map(function (row) { return { value: workspacePath(row), label: row.name + (availableWorkspaces.filter(function (other) { return other.name === row.name; }).length > 1 ? " · " + workspacePath(row) : "") }; }), onChange: selectWorkspace })) : null, h(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }),
         scope !== "trash" ? h("div", { className: "dssm-filter-actions" },
           filterActionButton(t("btn.refresh"), strokeIcon("M13.5 8A5.5 5.5 0 118 2.5c2.3 0 4.3 1.4 5.1 3.5m.4-3.5v3.5H10"), function () { refresh(false); if (scope === "project") refreshWorkspaceDetails(); }, busy || snapshot.loading),
           h(SourceSelect, {
@@ -1742,6 +1771,21 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       return workspacePickDirectory;
     }
 
+    type WorkspaceModelLike = {
+      subscribe?: (listener: () => void) => (() => void) | void;
+      getSnapshot?: () => { items?: Array<{ workspaceId?: string; path?: string; title?: string }> };
+    };
+    var workspaceListeners = new Set<() => void>();
+    // 仅比较工作区标识、路径与标题，避免会话归档或置顶状态变化触发多余的 /workspaces 请求。
+    function workspaceListSignature(list: WorkspaceModelLike | undefined): string {
+      if (!list || typeof list.getSnapshot !== "function") return "";
+      var snap = list.getSnapshot();
+      var items = snap && Array.isArray(snap.items) ? snap.items : [];
+      return items.map(function (item) {
+        return [item.workspaceId || "", item.path || "", item.title || ""].join("\0");
+      }).join("\n");
+    }
+
     var inject = ["slots", "locale"];
     function apply(ctx: ClientContext) {
       localeService = ctx.locale;
@@ -1755,6 +1799,28 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
             }
           });
         } catch (_error) { /* 可选服务不可用时保留手动输入路径 */ }
+        try {
+          ctx.inject(["workspaces"], function (scoped: ClientContext & { workspaces?: { list?: WorkspaceModelLike } }) {
+            var list = scoped?.workspaces?.list;
+            if (!list || typeof list.subscribe !== "function") return;
+            var hasSnapshot = typeof list.getSnapshot === "function";
+            var lastSignature = workspaceListSignature(list);
+            var unsub = list.subscribe(function () {
+              if (hasSnapshot) {
+                var nextSignature = workspaceListSignature(list);
+                if (nextSignature === lastSignature) return;
+                lastSignature = nextSignature;
+              }
+              workspaceListeners.forEach(function (listener) {
+                try { listener(); } catch { /* 单个视图回调异常不影响其余挂载实例同步 */ }
+              });
+            });
+            if (typeof unsub === "function") {
+              if (typeof scoped.effect === "function") scoped.effect(function () { return unsub; }, "skills-manager: workspace list sync");
+              else if (typeof ctx.effect === "function") ctx.effect(function () { return unsub; }, "skills-manager: workspace list sync");
+            }
+          });
+        } catch (_error) { /* 可选服务不可用时仍可通过页签切换或刷新同步工作区列表 */ }
       }
       ctx.effect(function () { return ctx.locale.register(NS, DICT); });
       var sidebarController: any;
