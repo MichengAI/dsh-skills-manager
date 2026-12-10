@@ -104,17 +104,23 @@ export function createRepositoryManager({
   maxRepositoryBytes: rawMaxBytes = 2 * 1024 * 1024 * 1024,
   maxTransientBytes: rawMaxTransientBytes,
   gitTimeoutMs: rawTimeoutMs = 900_000,
+  starFetch,
+  starsTtlMs: rawStarsTtlMs = 6 * 60 * 60 * 1000,
   log,
   registeredWorkspaces,
   onWorkspaceIndexBuild,
   getPresetRoots,
   signal,
 }: {
-  gitFetch?: (repo: Repository, destinationDir: string, options?: { maxBytes?: number; maxTransientBytes?: number; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ commit: string }>;
+  gitFetch?: (repo: Repository, destinationDir: string, options?: { maxBytes?: number; maxTransientBytes?: number; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ commit: string; defaultBranch?: string | null }>;
   probeRemote?: boolean;
   maxRepositoryBytes?: number;
   maxTransientBytes?: number;
   gitTimeoutMs?: number;
+  /** 拉取仓库星标；未注入时不展示星标，测试也不会触网。 */
+  starFetch?: (source: { owner: string; name: string; url?: string }) => Promise<number | null>;
+  /** 星标缓存有效期，默认 6 小时。 */
+  starsTtlMs?: number;
   log?: Log;
   registeredWorkspaces?: () => string[] | undefined;
   onWorkspaceIndexBuild?: () => void;
@@ -126,6 +132,7 @@ export function createRepositoryManager({
   const maxRepositoryBytes = typeof rawMaxBytes === "number" && Number.isFinite(rawMaxBytes) && rawMaxBytes > 0 ? rawMaxBytes : 2 * 1024 * 1024 * 1024;
   const maxTransientBytes = typeof rawMaxTransientBytes === "number" && Number.isFinite(rawMaxTransientBytes) && rawMaxTransientBytes > 0 ? rawMaxTransientBytes : maxRepositoryBytes * 2.5;
   const gitTimeoutMs = typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0 ? rawTimeoutMs : 900_000;
+  const starsTtlMs = typeof rawStarsTtlMs === "number" && Number.isFinite(rawStarsTtlMs) && rawStarsTtlMs > 0 ? rawStarsTtlMs : 6 * 60 * 60 * 1000;
   const defaultProbe = probeRemote ?? true;
   const file = join(managerHomePath(), "repositories.json");
   let queue: Promise<unknown> = Promise.resolve();
@@ -727,7 +734,7 @@ export function createRepositoryManager({
         const id = createHash("sha256").update(JSON.stringify(source)).digest("hex").slice(0, 24);
         if (data.repositories.some((r) => r.id === id)) throw failure("该仓库已添加");
         if (data.repositories.length >= 30) throw failure("最多添加 30 个仓库");
-        const repo: Repository = { ...source, id, skills: [], commit: null, refreshedAt: null, error: null };
+        const repo: Repository = { ...source, id, skills: [], commit: null, defaultBranch: null, refreshedAt: null, error: null };
         data.repositories.push(repo); await write(data); return repo;
       }, false);
     },
@@ -759,6 +766,7 @@ export function createRepositoryManager({
         return { repo, version };
       }, false);
       let commit: string | null = null;
+      let defaultBranch: string | null = null;
       let skills: RepositorySkill[] = [];
       let scanError: Repository["error"] = null;
       const dir = await cacheDirectory();
@@ -771,6 +779,7 @@ export function createRepositoryManager({
           : await fetchGitRepository(repo, stageDir, fetchOptions);
         if (isAborted()) throw abortedRepoFailure();
         commit = res.commit;
+        defaultBranch = res.defaultBranch ?? null;
         skills = await scanSkillsFromDirectory(stageDir, repo.subdirectory, repo.name);
         if (isAborted()) throw abortedRepoFailure();
       } catch (caught) {
@@ -780,6 +789,13 @@ export function createRepositoryManager({
           throw abortedRepoFailure();
         }
         scanError = { code: error.code || "error.repo.invalid", error: error.message };
+      }
+      // 星标只影响展示：按 TTL 复用缓存，拉取失败也保留上一次的值，绝不影响刷新结果。
+      let stars: number | null | undefined;
+      if (!scanError && starFetch && !isAborted()) {
+        const checkedAt = repo.starsAt ? Date.parse(repo.starsAt) : Number.NaN;
+        const stale = !Number.isFinite(checkedAt) || Date.now() - checkedAt >= starsTtlMs;
+        if (stale) stars = await starFetch({ owner: repo.owner, name: repo.name, ...(repo.url ? { url: repo.url } : {}) }).catch(() => null);
       }
       return serialize(async () => {
         const abortIfDisposed = async () => {
@@ -810,7 +826,8 @@ export function createRepositoryManager({
             await fs.rename(stageDir, targetDir);
           }
           if (isAborted()) throw abortedRepoFailure();
-          Object.assign(current, { skills, commit, refreshedAt: new Date().toISOString(), error: null });
+          Object.assign(current, { skills, commit, defaultBranch, refreshedAt: new Date().toISOString(), error: null });
+          if (stars !== undefined) Object.assign(current, { stars, starsAt: new Date().toISOString() });
         }
         await write(data);
         if (!current.error) {

@@ -254,7 +254,7 @@ test('clearing the repository list drops the selection instead of keeping stale 
     assert.equal(stored()['install\u0001r\u0001alpha'], true, '选择随会话持久化');
     // 仓库被移除后重新加载：陈旧键必须被清掉，否则会残留无法执行的计数。
     h.setRepos(() => ({ repositories: [], installRoots: [{ key: 'dsh', available: true, path: '/skills' }] }));
-    const refreshButton = h.find(n => n.props?.['aria-label'] === h.t('repo.refresh') && typeof n.props.onClick === 'function');
+    const refreshButton = h.find(n => n.props?.['aria-label'] === h.t('repo.checkUpdates') && typeof n.props.onClick === 'function');
     assert.ok(refreshButton, '仓库刷新按钮可点击');
     refreshButton.props.onClick();
     await h.settle();

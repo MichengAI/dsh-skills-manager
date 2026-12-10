@@ -35,7 +35,7 @@ export const repositoryLocales = {
     "repo.installElsewhere": "安装到其他位置", "repo.destinationUnavailable": "原项目未登记或目录不可用，无法管理此副本。请在侧栏重新登记原项目后刷新。", "repo.scope.user": "全局", "repo.scope.project": "项目", "repo.scope.preset": "预设", "repo.source.dsh": "DSH", "repo.source.agents": "Shared Agent",
     "repo.refreshing": "正在检查更新…", "repo.refreshed": "刷新与更新检查完成", "repo.partialRefreshFailed": "部分仓库检查更新失败（{names}），其余已完成", "repo.detailLoading": "正在读取技能说明…",
     "repo.local": "本机", "repo.source": "安装来源", "repo.update": "可更新", "repo.review": "查看更新", "repo.rollback": "恢复上一版", "repo.confirmUpdate": "备份并更新", "repo.confirmRollback": "备份并恢复", "repo.overwrite": "备份本地修改并替换", "repo.modified": "检测到本地修改。替换会覆盖当前文件，原文件将完整备份，可恢复。", "repo.noChanges": "文件内容没有变化。", "repo.added": "新增", "repo.removed": "删除", "repo.modifiedFile": "修改", "repo.updating": "更新中…", "repo.updateProgress": "正在校验、备份并替换，请稍候…", "repo.updateSuccess": "更新完成，已保留上一版备份。", "repo.rollbackSuccess": "已恢复上一版。", "repo.manageUpdate": "管理更新", "error.repo.modified": "存在本地修改，请预览并确认备份后替换。",
-    "scope.repositories": "发现技能", "repo.add": "添加仓库", "repo.manage": "管理仓库", "repo.refresh": "刷新并检查更新", "repo.save": "添加并扫描",
+    "scope.repositories": "发现技能", "repo.add": "添加仓库", "repo.manage": "管理仓库", "repo.refresh": "刷新并检查更新", "repo.checkUpdates": "检查更新", "repo.updPanel.title": "{count} 个技能可更新", "repo.updPanel.sub": "来自 {repos} 个仓库", "repo.updPanel.bulk": "批量更新 ({count})", "repo.updPanel.hint": "更新前自动备份旧版本，可随时恢复上一版；本地有改动的技能会先提示确认。", "repo.openRemote": "打开仓库主页 {name}", "repo.save": "添加并扫描",
     "repo.subsource.github": "Git 仓库", "repo.subsource.skillsh": "skills.sh", "repo.subsource.clawhub": "ClawHub", "repo.subsource.popular": "热门下载 Top 100", "repo.catalog.states": "全部状态", "repo.catalog.uninstalled": "未安装", "repo.catalog.searchClawhub": "搜索 ClawHub 技能", "repo.catalog.searchLoading": "正在搜索 ClawHub…", "repo.catalog.searchEmpty": "没有找到匹配的 ClawHub 技能。", "repo.catalog.searchError": "ClawHub 搜索失败，请重试。", "repo.catalog.searchSkillsh": "搜索 skills.sh 技能", "repo.catalog.skillshLoading": "正在搜索 skills.sh…", "repo.catalog.skillshEmpty": "没有找到匹配的 skills.sh 技能。", "repo.catalog.skillshError": "skills.sh 搜索失败，请重试。", "repo.sort.installs": "安装量从高到低", "repo.sort.name": "名称 A-Z", "repo.subsource.catalogNote": "ClawHub 下载量榜 · 最多 100 条，仅对当前显示条目排序", "repo.catalog.empty": "ClawHub 当前没有匹配的技能。", "repo.catalog.loading": "正在加载 ClawHub 榜单…", "repo.catalog.loadError": "ClawHub 榜单加载失败。请检查网络后重试。", "repo.catalog.retry": "重试", "repo.catalog.loadingMore": "正在加载更多…", "repo.catalog.downloads": "下载", "repo.catalog.installs": "安装", "repo.catalog.stars": "星标",
     "repo.hint": "从已订阅的 Git 仓库或第三方目录发现技能，安装到用户目录的 DSH skills 或 Shared Agent，或已登记项目的 .dsh/skills。", "repo.footer": "刷新会检查仓库与技能更新，不会自动替换本地文件。历史备份不会自动清理，占用空间会随更新增加。",
     "repo.search": "搜索仓库技能", "repo.all": "全部仓库", "repo.states": "全部状态", "repo.available": "可安装", "repo.installed": "已安装", "repo.conflict": "同名冲突", "repo.invalid": "格式无效", "repo.install": "安装", "repo.detail": "详情",
@@ -43,7 +43,7 @@ export const repositoryLocales = {
     "repo.installDestination": "安装位置", "repo.rootDsh": "DSH skills", "repo.rootAgents": "Shared Agent", "repo.rootDshHint": "仅供 DSH 使用，路径以当前 DSH_HOME 为准。", "repo.rootExternalHint": "使用该目录的其他 Agent 也能读取此技能。", "repo.installLocationsHint": "用户目录可选 DSH skills 或 Shared Agent；已登记项目仅写入 .dsh/skills。选择器显示实际路径。缺少的目录会在确认安装后创建。不安全的路径不可选。",
     "repo.uninstall": "卸载", "repo.confirmUninstall": "移至回收站", "repo.uninstallHint": "仅将此仓库已跟踪的安装副本移至回收站，包括本地修改。之后可在回收站恢复。", "repo.uninstallExternalWarning": "卸载该技能也会影响使用所选目录的其他 Agent。", "repo.uninstalling": "卸载中…", "repo.uninstallProgress": "正在将已安装的技能移至回收站，请稍候…", "repo.uninstallSuccess": "技能已移至回收站，可在回收站恢复。",
     "repo.empty": "还没有技能仓库，添加一个 Git 仓库开始。", "repo.noSkills": "没有匹配的技能。可刷新仓库或调整筛选。",
-    "repo.url": "仓库地址", "repo.urlPlaceholder": "owner/repo 或完整 Git 地址", "repo.ref": "分支或标签（可选）", "repo.directory": "技能子目录（可选）", "repo.defaultBranch": "留空使用默认分支", "repo.defaultBranchLabel": "默认分支", "repo.directoryHint": "例如 skills，留空扫描整个仓库",
+    "repo.url": "仓库地址", "repo.urlPlaceholder": "owner/repo 或完整 Git 地址", "repo.ref": "分支或标签（可选）", "repo.directory": "技能子目录（可选）", "repo.defaultBranch": "留空使用默认分支", "repo.defaultBranchLabel": "默认分支", "repo.branchDefault": "默认分支 {branch}", "repo.directoryHint": "例如 skills，留空扫描整个仓库", "repo.skillCount.one": "{count} 个技能", "repo.skillCount.other": "{count} 个技能",
     "repo.remove": "移除仓库", "repo.removeHint": "仅移除仓库订阅，已安装的技能会保留。", "repo.removeConfirm": "确认移除", "repo.cancel": "取消", "repo.close": "关闭", "repo.loading": "处理中…", "repo.success": "操作完成", "repo.installHint": "技能可能包含脚本，请先查看说明并确认信任来源。安装会保留资源文件，不会执行脚本。", "repo.commit": "扫描版本", "repo.notScanned": "尚未扫描", "repo.updated": "上次刷新", "repo.copyBody": "复制正文", "repo.copied": "已复制", "repo.copyFailed": "复制失败",
     "error.repo.tooLarge": "仓库超过大小限制，请选择较小的技能仓库。", "error.repo.transientTooLarge": "仓库临时下载体积过大（包含 Git 历史对象），请选择较小的技能仓库。", "error.repo.disk": "磁盘剩余空间不足，无法检出该仓库。请清理磁盘空间后重试。", "error.repo.noGit": "未检测到 Git 命令行工具，请先安装 Git 后重试。", "error.repo.installState": "技能文件已保留，但来源状态未确认。请恢复磁盘写入后重新打开仓库页，系统会校验文件并恢复记录。", "error.repo.capacity": "安装来源状态超过 16 MiB。请先清理不需要的回收记录或旧身份，仍有效的安装副本会保留。",
     "error.repo.invalid": "仓库地址、路径或内容无效，请检查输入及仓库大小。", "error.repo.network": "仓库访问失败，请检查网络或稍后重试。上次列表已保留。", "error.repo.aborted": "插件已停用，仓库拉取已中止。", "error.repo.state": "仓库状态文件损坏或无法读取，请保留文件并修复后重试。", "error.repo.conflict": "同名技能已存在或安装失败，本地文件未被覆盖。", "error.repo.enableState": "技能文件已撤销，但启用状态无法写入。请恢复磁盘写入后重试安装。",
@@ -70,7 +70,7 @@ export const repositoryLocales = {
     "repo.installElsewhere": "Install elsewhere", "repo.destinationUnavailable": "The original project is unregistered or unavailable. Re-register it in the sidebar and refresh to manage this copy.", "repo.scope.user": "Global", "repo.scope.project": "Project", "repo.scope.preset": "Preset", "repo.source.dsh": "DSH", "repo.source.agents": "Shared Agent",
     "repo.refreshing": "Checking updates…", "repo.refreshed": "Refresh and update check completed", "repo.partialRefreshFailed": "Failed to check updates for some repositories ({names}); others completed.", "repo.detailLoading": "Loading skill instructions…",
     "repo.local": "Local", "repo.source": "Installed from", "repo.update": "Update available", "repo.review": "Review update", "repo.rollback": "Restore previous version", "repo.confirmUpdate": "Back up and update", "repo.confirmRollback": "Back up and restore", "repo.overwrite": "Back up local edits and replace", "repo.modified": "Local edits detected. Replacement overwrites current files and keeps a complete backup for restoration.", "repo.noChanges": "No file changes.", "repo.added": "Added", "repo.removed": "Removed", "repo.modifiedFile": "Modified", "repo.updating": "Updating…", "repo.updateProgress": "Verifying, backing up and replacing files. Please wait…", "repo.updateSuccess": "Updated. Previous version backed up.", "repo.rollbackSuccess": "Previous version restored.", "repo.manageUpdate": "Manage updates", "error.repo.modified": "Local edits detected. Review and confirm replacement with a backup.",
-    "scope.repositories": "Discover Skills", "repo.add": "Add repository", "repo.manage": "Manage repositories", "repo.refresh": "Refresh & check updates", "repo.save": "Add and scan",
+    "scope.repositories": "Discover Skills", "repo.add": "Add repository", "repo.manage": "Manage repositories", "repo.refresh": "Refresh & check updates", "repo.checkUpdates": "Check updates", "repo.updPanel.title": "{count} skill(s) updatable", "repo.updPanel.sub": "from {repos} repo(s)", "repo.updPanel.bulk": "Update all ({count})", "repo.updPanel.hint": "Old versions are backed up before updating and can be restored; locally modified skills ask for confirmation first.", "repo.openRemote": "Open repository home {name}", "repo.save": "Add and scan",
     "repo.subsource.github": "Git Repos", "repo.subsource.skillsh": "skills.sh", "repo.subsource.clawhub": "ClawHub", "repo.subsource.popular": "Top 100 by downloads", "repo.catalog.states": "All statuses", "repo.catalog.uninstalled": "Not installed", "repo.catalog.searchClawhub": "Search ClawHub skills", "repo.catalog.searchLoading": "Searching ClawHub…", "repo.catalog.searchEmpty": "No matching ClawHub skills were found.", "repo.catalog.searchError": "ClawHub search failed. Please retry.", "repo.catalog.searchSkillsh": "Search skills.sh", "repo.catalog.skillshLoading": "Searching skills.sh…", "repo.catalog.skillshEmpty": "No matching skills.sh skills were found.", "repo.catalog.skillshError": "skills.sh search failed. Please retry.", "repo.sort.installs": "Installs: high to low", "repo.sort.name": "Name A–Z", "repo.subsource.catalogNote": "ClawHub download ranking · Up to 100; sort only displayed items", "repo.catalog.empty": "No matching skills were returned by ClawHub.", "repo.catalog.loading": "Loading ClawHub ranking…", "repo.catalog.loadError": "Failed to load the ClawHub ranking. Check your connection and retry.", "repo.catalog.retry": "Retry", "repo.catalog.loadingMore": "Loading more…", "repo.catalog.downloads": "downloads", "repo.catalog.installs": "installs", "repo.catalog.stars": "stars",
     "repo.hint": "Discover skills from subscribed Git repositories or community registries, and install them to user DSH skills or Shared Agent, or a registered project's .dsh/skills.", "repo.footer": "Refresh checks repositories and skill updates without replacing local files. Historical backups are not cleaned automatically and use additional disk space.",
     "repo.search": "Search repository skills", "repo.all": "All repositories", "repo.states": "All statuses", "repo.available": "Available", "repo.installed": "Installed", "repo.conflict": "Name conflict", "repo.invalid": "Invalid format", "repo.install": "Install", "repo.detail": "Details",
@@ -78,7 +78,7 @@ export const repositoryLocales = {
     "repo.installDestination": "Installation destination", "repo.rootDsh": "DSH skills", "repo.rootAgents": "Shared Agent", "repo.rootDshHint": "For DSH only. The path uses your current DSH_HOME.", "repo.rootExternalHint": "Other agents using this directory can read this skill too.", "repo.installLocationsHint": "User directories offer DSH skills or Shared Agent; registered projects write only to .dsh/skills. The chooser shows actual paths. Missing directories are created after confirmation. Unsafe paths cannot be selected.",
     "repo.uninstall": "Uninstall", "repo.confirmUninstall": "Move to Trash", "repo.uninstallHint": "Move only this repository’s tracked installed copy, including local edits, to Trash. You can restore it from Trash later.", "repo.uninstallExternalWarning": "Uninstalling this skill also affects other agents that use the selected directory.", "repo.uninstalling": "Uninstalling…", "repo.uninstallProgress": "Moving the installed skill to Trash. Please wait…", "repo.uninstallSuccess": "Skill moved to Trash. You can restore it from Trash.",
     "repo.empty": "No repositories yet. Add a Git repository to get started.", "repo.noSkills": "No matching skills. Refresh the repository or adjust your filters.",
-    "repo.url": "Repository URL", "repo.urlPlaceholder": "owner/repo or full Git repository URL", "repo.ref": "Branch or tag (optional)", "repo.directory": "Skill subdirectory (optional)", "repo.defaultBranch": "Leave empty for the default branch", "repo.defaultBranchLabel": "default branch", "repo.directoryHint": "For example: skills. Leave empty to scan the repository.",
+    "repo.url": "Repository URL", "repo.urlPlaceholder": "owner/repo or full Git repository URL", "repo.ref": "Branch or tag (optional)", "repo.directory": "Skill subdirectory (optional)", "repo.defaultBranch": "Leave empty for the default branch", "repo.defaultBranchLabel": "default branch", "repo.branchDefault": "default branch {branch}", "repo.directoryHint": "For example: skills. Leave empty to scan the repository.", "repo.skillCount.one": "{count} skill", "repo.skillCount.other": "{count} skills",
     "repo.remove": "Remove repository", "repo.removeHint": "This removes the subscription only. Installed skills are kept.", "repo.removeConfirm": "Confirm removal", "repo.cancel": "Cancel", "repo.close": "Close", "repo.loading": "Working…", "repo.success": "Completed", "repo.installHint": "Skills may include scripts. Read the instructions and trust the source before installing. Resources are copied; scripts are not executed.", "repo.commit": "Snapshot version", "repo.notScanned": "Not scanned yet", "repo.updated": "Last refreshed", "repo.copyBody": "Copy body", "repo.copied": "Copied", "repo.copyFailed": "Copy failed",
     "error.repo.tooLarge": "Repository exceeds size limit. Choose a smaller repository.", "error.repo.transientTooLarge": "Repository transient download size exceeds limit (including Git objects). Choose a smaller repository.", "error.repo.disk": "Not enough free disk space to check out this repository. Free up space and retry.", "error.repo.noGit": "Git command-line tool not found. Please install Git and retry.", "error.repo.installState": "Skill files were preserved but source tracking could not be saved. Restore disk write access and reopen Repositories to verify files and recover the record.", "error.repo.capacity": "Source tracking exceeds 16 MiB. Remove unneeded Trash records or legacy identities first. Active installation copies are kept.",
     "error.repo.invalid": "Invalid repository URL, path or contents. Check the input and repository size.", "error.repo.network": "Repository request failed. Check your connection or retry later. The previous catalog was kept.", "error.repo.aborted": "Plugin was disabled; repository fetch aborted.", "error.repo.state": "Repository state is corrupt or unreadable. Preserve the file and repair it before retrying.", "error.repo.conflict": "A skill with this name exists or installation failed. Local files were not overwritten.", "error.repo.enableState": "The copied skill was removed because its enabled state could not be saved. Restore disk write access and install again.",
@@ -137,6 +137,44 @@ const BULK_CSS = `
 .dssm-bulk-progress-text{font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 `;
 
+/** 检查更新主按钮、可更新汇总折叠面板、仓库标题外链的样式。 */
+const UPD_CSS = `
+.dssm-refresh-action{display:inline-flex;align-items:center;gap:6px;width:auto;min-width:0;height:auto;padding:4px 12px;font-weight:600;flex:none}
+.dssm-refresh-action .dssm-repo-spinner{margin:0}
+.dssm-source-head{cursor:pointer}
+.dssm-source-head .dssm-source-toggle{flex:none}
+.dssm-source-link{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto;color:inherit;text-decoration:none;border-radius:var(--dsw-radius-xs,4px);padding:0 2px}
+.dssm-source-link:hover{color:var(--dsw-alias-brand-primary,#4d8df9)}
+.dssm-source-link:hover .dssm-source-title{text-decoration:underline;text-underline-offset:3px}
+.dssm-source-link:focus-visible{outline:2px solid var(--dsw-alias-border-l3,#555);outline-offset:2px}
+.dssm-source-ext{opacity:0;font-size:11px;flex:none;transition:opacity .12s}
+.dssm-source-link:hover .dssm-source-ext,.dssm-source-link:focus-visible .dssm-source-ext{opacity:1}
+.dssm-repo-version{font-variant-numeric:tabular-nums}
+.dssm-version-sep{display:inline-block;flex:none;width:3px;height:3px;margin:0 4px;border-radius:50%;background:currentColor;opacity:.55;vertical-align:middle}
+.dssm-repo-stars{display:inline-flex;align-items:center;gap:0}
+.dssm-star-icon{display:block;flex:none;color:var(--dsw-alias-state-warn-primary,#f59e0b)}
+.dssm-source-head.dssm-repo-source-head{gap:10px}
+.dssm-repo-source-head .dssm-count{padding:0}
+.dssm-upd-panel{border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-xl,20px);background:transparent;margin:0 0 10px;overflow:hidden}
+.dssm-upd-head{display:flex;align-items:center;gap:8px;width:100%;padding:9px 12px;border:0;background:transparent;color:var(--dsw-alias-label-primary,#eee);cursor:pointer;font-size:13px;text-align:left}
+.dssm-upd-head:hover{background:var(--dsw-alias-interactive-bg-hover,transparent)}
+.dssm-upd-dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-static-deepseek-450,#4D6BFE);flex:none}
+.dssm-upd-title{font-weight:650}
+.dssm-upd-sub{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px}
+.dssm-upd-chev{margin-left:auto;color:var(--dsw-alias-label-tertiary,#a0a0a0);display:inline-flex}
+.dssm-upd-body{border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);padding:6px 12px 10px}
+.dssm-upd-group-head{display:flex;align-items:center;gap:8px;padding:6px 0 4px;font-size:13px;font-weight:650;min-width:0}
+.dssm-upd-item{display:flex;align-items:center;gap:10px;padding:7px 0 7px 24px;border-top:0.5px dashed var(--dsw-alias-border-l1,#3a3a3a);min-width:0}
+.dssm-upd-name{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dssm-upd-loc{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.dssm-upd-tag{font-size:11px;font-weight:700;color:color-mix(in srgb, var(--dsw-static-deepseek-450,#4D6BFE) 70%, var(--dsw-alias-label-primary,#1F2023));border:0.5px solid var(--dsw-static-deepseek-450,#4D6BFE);background:color-mix(in srgb, var(--dsw-static-deepseek-450,#4D6BFE) 8%, transparent);border-radius:999px;padding:1px 8px;flex:none}
+.dssm-upd-item button{flex:none;margin-left:auto}
+.dssm-upd-foot{display:flex;align-items:center;gap:10px;margin-top:8px;padding-top:8px;border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a)}
+.dssm-upd-hint{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;flex:1;min-width:0}
+.dssm-upd-foot button{flex:none}
+@media(prefers-reduced-motion:reduce){.dssm-source-ext{transition:none}}
+`;
+
 /** 返回动作区与内容区，使现有标题、页签顺序保持不变。 */
 
 interface CatalogSkillItem {
@@ -178,6 +216,28 @@ type ClawHubApiSearchResult = {
   stats?: { downloads?: unknown; installs?: unknown; stars?: unknown };
 };
 type ClawHubApiSearchResponse = { results?: ClawHubApiSearchResult[] };
+
+/** 仓库分支名：显式 ref 优先，其次扫描到的默认分支；都没有时返回空串（界面只剩提交与子目录）。 */
+export function repositoryBranchName(repo: { ref?: string | null; defaultBranch?: string | null }): string {
+  return repo.ref || repo.defaultBranch || "";
+}
+
+/** 发现页仓库行的星标数：只接受宿主写入的合法非负整数。 */
+export function repositoryStars(repo: { stars?: number | null }): number | null {
+  const stars = repo.stars;
+  return typeof stars === "number" && Number.isSafeInteger(stars) && stars >= 0 ? stars : null;
+}
+
+/** 发现页仓库行的版本标签分段：分支名、短提交、子目录；分支未知时只保留提交。 */
+export function repositoryVersionParts(repo: { ref?: string | null; defaultBranch?: string | null; commit?: string | null; subdirectory?: string | null }, notScanned: string): string[] {
+  const commit = repo.commit ? repo.commit.slice(0, 7) : notScanned;
+  return [repositoryBranchName(repo), commit, repo.subdirectory || ""].filter(Boolean);
+}
+
+/** 发现页仓库行的版本标签：分支名 · 短提交 · 子目录，分支未知时只保留提交。 */
+export function repositoryVersionLabel(repo: { ref?: string | null; defaultBranch?: string | null; commit?: string | null; subdirectory?: string | null }, notScanned: string): string {
+  return repositoryVersionParts(repo, notScanned).join(" · ");
+}
 
 export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination, api, headers, translateError, getLocale, IconLoading, IconRefresh }: Dependencies) {
   const h = react.createElement;
@@ -239,6 +299,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const [destination, setDestination] = react.useState<DestinationValue>(defaultDestination());
     const [workspaces, setWorkspaces] = react.useState<WorkspaceRow[]>([]);
     const [subsource, setSubsource] = react.useState<'github' | 'skillsh' | 'clawhub'>('github');
+    const [updPanelCollapsed, setUpdPanelCollapsed] = react.useState(false);
     const [catalogQuery, setCatalogQuery] = react.useState("");
     const [catalogSort, setCatalogSort] = react.useState("");
     const [catalogStatus, setCatalogStatus] = react.useState("");
@@ -634,6 +695,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       if (err) setFeedback({ error: true, payload: err });
     }
     function refresh(selected: RepoView[]) {
+      setUpdPanelCollapsed(false);
       return perform(async () => {
         const failed: string[] = [];
         let lastError: unknown;
@@ -757,6 +819,18 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     function rowGlyph(d: string) {
       return h("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, focusable: "false" }, h("path", { d: d, fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" }));
     }
+    // GitHub 星标：实心小星 + 数字，仅在宿主拉到星标时渲染。
+    function starBadge(count: number) {
+      return h("span", { key: "stars", className: "dssm-repo-stars", title: t("repo.catalog.stars") + " · " + count.toLocaleString(getLocale?.() || undefined) },
+        // viewBox 收紧成以星星墨迹中心（8.0, 7.71）为中心的方形，容器居中后星星与数字字符同处一条水平线。
+        h("svg", { viewBox: "1.6 1.31 12.8 12.8", width: 13, height: 13, "aria-hidden": true, focusable: "false", className: "dssm-star-icon" },
+          h("path", { d: "M8 1.7l1.94 3.93 4.34.63-3.14 3.06.74 4.32L8 11.67l-3.88 2.04.74-4.32L1.72 6.26l4.34-.63z", fill: "currentColor" })),
+        h("span", null, count.toLocaleString(getLocale?.() || undefined)));
+    }
+    // 版本标签分段之间的圆点：用 span 绘制，避免 11px 字号下的「·」过小。
+    function versionSeparator(key: string) {
+      return h("span", { key, className: "dssm-version-sep", "aria-hidden": true });
+    }
     function rowIcon(key: string, action: () => unknown, disabled = false, hint?: string) {
       var danger = key === "repo.uninstall" || key === "repo.uninstalling" || key === "repo.remove";
       var isSuccess = key === "repo.installed" || key === "repo.installedSuccess";
@@ -777,11 +851,12 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       var bodyStr = typeof bodyTokens === "number" ? bodyTokens.toLocaleString(loc) : "0";
       return h("div", { className: "dssm-repo-metadata" }, t("token.detailLine", { description: descStr, body: bodyStr }));
     }
-    function renderRepoBrandIcon(repo: RepoView) {
+    function renderRepoBrandIcon(repo: RepoView, size = 16) {
       const url = repo.url || "";
       let brand = "GitHub";
-      let viewBox = "0 0 16 16";
-      let path = "M8 0a8 8 0 0 0-2.53 15.59c.4.074.547-.173.547-.385 0-.19-.007-.693-.01-1.36-2.226.484-2.695-1.073-2.695-1.073-.364-.924-.89-1.17-.89-1.17-.726-.496.055-.486.055-.486.803.056 1.225.824 1.225.824.714 1.223 1.872.87 2.328.665.072-.517.28-.87.508-1.07-1.777-.202-3.645-.888-3.645-3.956 0-.874.31-1.588.823-2.148-.083-.202-.357-1.017.078-2.12 0 0 .672-.215 2.2.82A7.65 7.65 0 0 1 8 4.8c.68.003 1.365.092 2.004.27 1.527-1.035 2.197-.82 2.197-.82.437 1.103.162 1.918.08 2.12.513.56.822 1.274.822 2.148 0 3.076-1.872 3.752-3.654 3.95.288.248.544.735.544 1.482 0 1.07-.01 1.932-.01 2.195 0 .214.144.463.55.384A8.001 8.001 0 0 0 8 0Z";
+      // GitHub 官方 favicon 的 32×32 路径边界正好落在视窗内；旧 16×16 变体实际画到 x≈17.6，右侧会被裁掉。
+      let viewBox = "0 0 32 32";
+      let path = "M16 0C7.16 0 0 7.16 0 16C0 23.08 4.58 29.06 10.94 31.18C11.74 31.32 12.04 30.84 12.04 30.42C12.04 30.04 12.02 28.78 12.02 27.44C8 28.18 6.96 26.46 6.64 25.56C6.46 25.1 5.68 23.68 5 23.3C4.44 23 3.64 22.26 4.98 22.24C6.24 22.22 7.14 23.4 7.44 23.88C8.88 26.3 11.18 25.62 12.1 25.2C12.24 24.16 12.66 23.46 13.12 23.06C9.56 22.66 5.84 21.28 5.84 15.16C5.84 13.42 6.46 11.98 7.48 10.86C7.32 10.46 6.76 8.82 7.64 6.62C7.64 6.62 8.98 6.2 12.04 8.26C13.32 7.9 14.68 7.72 16.04 7.72C17.4 7.72 18.76 7.9 20.04 8.26C23.1 6.18 24.44 6.62 24.44 6.62C25.32 8.82 24.76 10.46 24.6 10.86C25.62 11.98 26.24 13.4 26.24 15.16C26.24 21.3 22.5 22.66 18.94 23.06C19.52 23.56 20.02 24.52 20.02 26.02C20.02 28.16 20 29.88 20 30.42C20 30.84 20.3 31.34 21.1 31.18C27.42 29.06 32 23.06 32 16C32 7.16 24.84 0 16 0V0Z";
 
       if (/gitee\.com/i.test(url)) {
         brand = "Gitee";
@@ -799,8 +874,10 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
 
       const loc = (getLocale?.() || (typeof navigator !== "undefined" ? navigator.language : "") || "zh").toLowerCase();
       const suffix = loc.startsWith("en") ? " repository" : " 仓库";
+      const [vx, vy, vw, vh] = viewBox.split(" ").map(Number);
+      const paddedViewBox = `${vx - 1} ${vy - 1} ${vw + 2} ${vh + 2}`;
       return h("span", { className: "dssm-source-brand", title: brand + suffix },
-        h("svg", { viewBox, width: 16, height: 16, fill: "currentColor", "aria-hidden": true },
+        h("svg", { viewBox: paddedViewBox, width: size, height: size, fill: "currentColor", "aria-hidden": true, style: { overflow: "visible" } },
           h("path", { d: path })
         )
       );
@@ -820,6 +897,10 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" }
       });
     }
+    // 分支展示：显式 ref 或扫描到的默认分支直接显示分支名，不再加「默认分支」前缀。
+    function branchLabelOf(repo: RepoView) {
+      return repositoryBranchName(repo);
+    }
     function manageRows() {
       if (!repos.length) return h("div", { className: "dssm-empty" }, t("repo.empty"));
       return repos.map((repo) => h("div", { key: repo.id, className: "dssm-repo-row dssm-repo-manage-row" },
@@ -828,7 +909,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
             renderRepoBrandIcon(repo),
             h("span", null, repo.owner + "/" + repo.name)
           ),
-          h("div", { className: "dssm-note" }, [repo.ref || t("repo.defaultBranch"), repo.subdirectory].filter(Boolean).join(" · ")),
+          h("div", { className: "dssm-note" }, [branchLabelOf(repo), repo.subdirectory].filter(Boolean).join(" · ")),
           h("div", { className: "dssm-repo-metadata" }, repo.refreshedAt ? t("repo.updated") + " · " + new Date(repo.refreshedAt).toLocaleString(getLocale?.() || t("format.locale")) : t("repo.notScanned"))
         ),
         h("div", { className: "dssm-repo-actions" }, manageRefreshIcon(repo), rowIcon("repo.remove", () => openRemove(repo)))
@@ -1126,6 +1207,52 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       }
       return preflightBulk(op as 'update' | 'uninstall' | 'rollback', items.map(item => ({ ...item, token: undefined, bucket: 'available' as BulkBucket, error: undefined })));
     }
+    function repoHref(repo: RepoView): string {
+      if (repo.url) return repo.url;
+      const base = "https://github.com/" + repo.owner + "/" + repo.name;
+      const ref = repo.ref || "";
+      const sub = repo.subdirectory || "";
+      return ref || sub ? base + "/tree/" + (ref || "HEAD") + (sub ? "/" + sub : "") : base;
+    }
+    function updatableCopies(): Array<{ repo: RepoView; skill: RepoSkill; copy: RepoCopy }> {
+      const list: Array<{ repo: RepoView; skill: RepoSkill; copy: RepoCopy }> = [];
+      for (const repo of repos) for (const skill of repo.skills) for (const copy of copiesOf(skill)) {
+        if (copy.updateAvailable && copyTarget(copy)) list.push({ repo, skill, copy });
+      }
+      return list;
+    }
+    function renderUpdatePanel() {
+      const items = updatableCopies();
+      if (!items.length || refreshing) return null;
+      const groups: Array<{ repo: RepoView; entries: Array<{ repo: RepoView; skill: RepoSkill; copy: RepoCopy }> }> = [];
+      for (const item of items) {
+        const existing = groups.find(group => group.repo.id === item.repo.id);
+        if (existing) existing.entries.push(item); else groups.push({ repo: item.repo, entries: [item] });
+      }
+      const open = !updPanelCollapsed;
+      return h("div", { className: "dssm-upd-panel" + (open ? " open" : "") },
+        h("button", { type: "button", className: "dssm-upd-head", "aria-expanded": open, onClick: () => setUpdPanelCollapsed(value => !value) },
+          h("span", { className: "dssm-upd-dot", "aria-hidden": true }),
+          h("span", { className: "dssm-upd-title" }, t("repo.updPanel.title", { count: items.length })),
+          h("span", { className: "dssm-upd-sub" }, t("repo.updPanel.sub", { repos: groups.length })),
+          h("span", { className: "dssm-upd-chev", "aria-hidden": true }, foldChevron(open))),
+        open ? h("div", { className: "dssm-upd-body", role: "region" },
+          groups.map(group => h("div", { key: group.repo.id, className: "dssm-upd-group" },
+            h("div", { className: "dssm-upd-group-head" },
+              renderRepoBrandIcon(group.repo, 18),
+              h("a", { className: "dssm-source-link", href: repoHref(group.repo), target: "_blank", rel: "noreferrer", title: t("repo.openRemote", { name: group.repo.owner + "/" + group.repo.name }) },
+                h("span", { className: "dssm-source-title" }, group.repo.owner + "/" + group.repo.name),
+                h("span", { className: "dssm-source-ext", "aria-hidden": true }, "↗")),
+              h("span", { className: "dssm-repo-commit-badge", title: group.repo.commit || t("repo.notScanned") }, group.repo.commit ? group.repo.commit.slice(0, 7) : t("repo.notScanned"))),
+            group.entries.map(item => h("div", { key: copyKey(item.repo, item.skill, item.copy), className: "dssm-upd-item" },
+              h("span", { className: "dssm-upd-name" }, item.skill.name),
+              h("span", { className: "dssm-upd-loc" }, locationLabel(item.copy)),
+              h("span", { className: "dssm-upd-tag" }, t("repo.update")),
+              h(PrimitiveButton, { variant: "outline", size: "sm", disabled: busy, onClick: () => preview(item.repo, item.skill, item.copy) }, t("repo.review")))))),
+          h("div", { className: "dssm-upd-foot" },
+            h("span", { className: "dssm-upd-hint" }, t("repo.updPanel.hint")),
+            h(PrimitiveButton, { variant: "primary", size: "sm", disabled: busy || (!!bulk && bulk.phase === "running"), onClick: () => openBulkCopies("update", items) }, t("repo.updPanel.bulk", { count: items.length })))) : null);
+    }
     function toolbarIconButton(key: string, iconD: string, action: () => unknown) {
       return h(PrimitiveButton, {
         className: "dssm-icon-action",
@@ -1151,26 +1278,17 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     function refreshIconButton(selected: RepoView[]) {
       const pending = refreshing && refreshing.id === selected[0]?.id;
       return h(PrimitiveButton, {
-        className: "dssm-icon-action",
+        className: "dssm-refresh-action",
         variant: "outline",
         size: "sm",
         disabled: busy || !selected.length,
         "aria-busy": !!pending,
-        "aria-label": t(pending ? "repo.refreshing" : "repo.refresh"),
+        "aria-label": t(pending ? "repo.refreshing" : "repo.checkUpdates"),
         title: t(pending ? "repo.refreshing" : "repo.refresh"),
-        icon: pending ? h(LoadingIconComponent, { size: 14, className: "dssm-repo-spinner" }) : h(RefreshIconComponent, { size: 14 }),
-        style: {
-          width: 22,
-          minWidth: 22,
-          height: 22,
-          padding: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: "var(--dsw-radius-sm, 8px)"
-        },
         onClick: () => refresh(selected)
-      });
+      },
+        pending ? h(LoadingIconComponent, { size: 14, className: "dssm-repo-spinner" }) : h(RefreshIconComponent, { size: 14 }),
+        t(pending ? "repo.refreshing" : "repo.checkUpdates"));
     }
     function repositoryFilterActions() {
       return h("div", { className: "dssm-filter-actions" },
@@ -1216,6 +1334,20 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       const search = query.trim().toLowerCase();
       const skills = repo.skills.filter((s) => (!status || s.status === status) && (!search || `${s.name} ${s.description} ${repo.owner}/${repo.name}`.toLowerCase().includes(search)));
       const open = expanded[repo.id] === undefined ? !!search || !!status : expanded[repo.id];
+      // 分支名、扫描版本与子目录合成一项；分支未知时只显示提交，不再用「默认分支」占位。
+      const branchLabel = branchLabelOf(repo);
+      const versionParts = repositoryVersionParts(repo, t("repo.notScanned"));
+      const versionTitle = [branchLabel, repo.commit || t("repo.notScanned"), repo.subdirectory].filter(Boolean).join(" · ");
+      const repoStars = repositoryStars(repo);
+      const versionNodes: React.ReactNode[] = [];
+      versionParts.forEach((part, index) => {
+        if (index) versionNodes.push(versionSeparator("sep-" + index));
+        versionNodes.push(part);
+      });
+      if (repoStars !== null) {
+        versionNodes.push(versionSeparator("sep-stars"));
+        versionNodes.push(starBadge(repoStars));
+      }
       const bulkKeys: string[] = [];
       for (const skill of skills) {
         const skillCopies = copiesOf(skill);
@@ -1259,16 +1391,15 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       }) : h("div", { className: "dssm-empty" }, t("repo.noSkills"))) : null;
       return h("div", { key: repo.id },
         h("section", { className: "dssm-source" },
-          h("div", { className: "dssm-source-head" },
-            h("button", { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: () => setExpanded({ ...expanded, [repo.id]: !open }) }, foldChevron(open), h("div", { className: "dssm-source-label" },
-              renderRepoBrandIcon(repo),
-              h("span", { className: "dssm-source-title" }, repo.owner + "/" + repo.name),
-              h("span", { className: "dssm-count" }, skills.length),
-              h("span", { className: "dssm-source-path", title: repo.owner + "/" + repo.name }, [repo.ref || t("repo.defaultBranchLabel"), repo.subdirectory].filter(Boolean).join(" · ") || (repo.owner + "/" + repo.name))
-            )),
-            h("div", { className: "dssm-bulk-repo", role: "group", "aria-label": t("repo.bulk.selectRepo", { name: repo.owner + "/" + repo.name }) },
-              h(Checkbox, { checked: repoAllSelected, disabled: busy || !bulkKeys.length, label: t("repo.bulk.selectRepoShort"), onChange: toggleRepoSelection })),
-            h("span", { className: "dssm-repo-commit-badge", title: repo.commit || t("repo.notScanned") }, repo.commit ? repo.commit.slice(0, 7) : t("repo.notScanned"))),
+          h("div", { className: "dssm-source-head dssm-repo-source-head", onClick: () => setExpanded({ ...expanded, [repo.id]: !open }) },
+            h("button", { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: (e?: React.MouseEvent) => { e?.stopPropagation(); setExpanded({ ...expanded, [repo.id]: !open }); } }, foldChevron(open), renderRepoBrandIcon(repo)),
+            h("a", { className: "dssm-source-link", href: repoHref(repo), target: "_blank", rel: "noreferrer", title: t("repo.openRemote", { name: repo.owner + "/" + repo.name }), onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
+              h("span", { className: "dssm-source-title" }, repo.owner + "/" + repo.name)),
+            h("span", { className: "dssm-count" }, t(skills.length === 1 ? "repo.skillCount.one" : "repo.skillCount.other", { count: skills.length })),
+            h("span", { className: "dssm-source-path dssm-repo-version", title: versionTitle, onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
+              versionNodes),
+            h("div", { className: "dssm-bulk-repo", role: "group", "aria-label": t("repo.bulk.selectRepo", { name: repo.owner + "/" + repo.name }), onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
+              h(Checkbox, { checked: repoAllSelected, disabled: busy || !bulkKeys.length, label: t("repo.bulk.selectRepoShort"), onChange: toggleRepoSelection }))),
           open ? h("div", { className: "dssm-source-body", role: "region" }, body) : null),
         repo.error ? h("div", { className: "dssm-feedback dssm-error", role: "alert" }, message(repo.error)) : null);
     });
@@ -1570,10 +1701,11 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       h(PrimitiveButton, { variant: 'ghost', size: 'sm', disabled: busy, onClick: clearSelection }, t('repo.bulk.clear'))
     ) : null;
 
-    const content = h("div", { key: "repositories", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-repositories", className: "dssm-repo-panel", "aria-busy": busy }, h("style", null, CSS + BULK_CSS),
+    const content = h("div", { key: "repositories", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-repositories", className: "dssm-repo-panel", "aria-busy": busy }, h("style", null, CSS + BULK_CSS + UPD_CSS),
       subsourceToolbar,
       subsource === "github" ? h("p", { className: "dssm-desc" }, t("repo.hint")) : subsource === "clawhub" && !catalogQuery.trim() ? h("p", { className: "dssm-desc" }, t("repo.subsource.catalogNote")) : null,
       filtersRow,
+      subsource === "github" ? renderUpdatePanel() : null,
       bulkBar,
       catalogUnknownIds.length ? h("div", { className: "dssm-note", role: "status" }, t("repo.catalog.unknownHint")) : null,
       catalogWarnings.map(warning => h("div", { key: warning.id, className: "dssm-feedback dssm-error", role: "alert" }, warning.id + " · " + message(warning))),

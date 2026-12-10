@@ -90,7 +90,7 @@ assert.match(githubLink.props.rel, /noopener/);
 assert.ok(flatten(githubRendered).some(node => node.type === 'button' && node.props['aria-expanded'] === true), 'repository toggle is a keyboard-operable button');
 assert.ok(flatten(githubRendered).filter(node => node.type === 'button').every(button => !flatten(button).some(node => node.type === 'a')), 'repository link is never inside a button');
 assert.ok(flatten(ui.renderProvenanceRepo(groups[0], gitlab)).some(node => node.type === 'svg' && node.props.viewBox === '0 0 24 24'), 'GitLab 仓库使用 GitLab 品牌图标而非 GitHub 图标');
-assert.ok(flatten(ui.renderProvenanceRepo(groups[0], github)).some(node => node.type === 'svg' && node.props.viewBox === '0 0 16 16'), 'GitHub 仓库保留 GitHub 图标');
+assert.ok(flatten(ui.renderProvenanceRepo(groups[0], github)).some(node => node.type === 'svg' && node.props.viewBox === '0 0 32 32'), 'GitHub 仓库保留 GitHub 图标');
 for (const url of ['javascript:alert(1)', '//evil.test/x', 'https://', null]) {
   filteredRows[0].skill.provenance.url = url;
   const group = ui.collectProvenanceRoots()[0];
