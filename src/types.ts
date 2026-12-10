@@ -161,6 +161,8 @@ export interface SkillView extends Omit<SkillEntry, 'docPath' | 'entryPath' | 'r
     installSource?: InstallSource | null;
     /** 来源证据；`/state` 与 `/workspace-skills` 都会返回，缺失表示尚未挂载。 */
     provenance?: SkillProvenance | null;
+    /** 最近一次被会话加载的时间戳（毫秒）：0 表示日志里没有任何记录，缺失表示没扫到（按"用过"对待，避免误判成可停用）。 */
+    lastUsedAt?: number;
     categoryId?: string | null;
     /** 用户自定义简介/备注。若未设置则为 null。 */
     customNote?: string | null;

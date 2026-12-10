@@ -42,7 +42,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         "summary.group.one": "{count} 个技能", "summary.group.other": "{count} 个技能", "format.locale": "zh-CN", "format.warningSeparator": "；",
         "title": "技能", "desc": "统一加载和管理本机 Agent Skills。", "link.project": "GitHub", "link.feedback": "问题反馈",
         "btn.create": "创建技能", "btn.import": "导入", "btn.refresh": "刷新", "btn.cancel": "取消", "btn.close": "关闭", "btn.detail": "查看详情", "btn.more": "更多", "btn.trash": "移到回收站", "btn.restore": "恢复", "btn.delete.forever": "永久删除", "btn.file.pick": "选择文件", "btn.folder.pick": "选择文件夹", "btn.import.now": "安装", "btn.create.now": "创建技能", "btn.disable": "停用", "btn.enable": "启用", "btn.confirm": "确定",
-        "status.enabled": "已启用", "status.disabled": "已停用", "status.invalid": "诊断异常", "status.shadowed": "被覆盖",
+        "status.enabled": "已启用", "status.disabled": "已停用", "status.invalid": "诊断异常", "status.shadowed": "被覆盖", "status.unused": "15 天未使用",
         "summary.total.one": "{count} 个技能", "summary.total.other": "{count} 个技能", "summary.enabled.one": "{count} 个已启用", "summary.enabled.other": "{count} 个已启用", "summary.disabled.one": "{count} 个已停用", "summary.disabled.other": "{count} 个已停用", "summary.shadowed.one": "{count} 个被覆盖", "summary.shadowed.other": "{count} 个被覆盖", "summary.invalid.one": "{count} 个诊断异常", "summary.invalid.other": "{count} 个诊断异常", "table.skill": "技能名称与描述", "table.status": "调用状态",
         "filter.workspace": "工作区", "filter.source": "来源", "filter.all": "全部来源", "filter.option": "{name}（{count}）", "search": "搜索", "search.placeholder": "搜索技能名称、描述或备注", "search.clear": "清除搜索",
         "empty.search": "没有匹配的技能。", "empty.source": "该来源目录不存在或暂时没有技能。", "loading": "正在加载技能…", "note.missing": "未提供简介", "skill.linked": "外部目录链接，只读", "source.toggle": "启停来源", "skill.toggle": "启停技能", "category.toggle": "启停分类", "category.create": "新建分类", "category.uncategorized": "未分类", "category.assign": "归入{name}", "category.rename": "重命名", "category.delete": "删除分类", "category.note": "分类只记在这个来源里，不移动文件。", "category.name": "分类名称", "category.empty": "还没有技能。从条目的「更多」归入。", "category.progress": "{count} 项 · {enabled}/{usable} 启用", "category.actions": "分类操作", "category.created": "已添加分类「{name}」。文件没有新建目录。", "category.renamed": "已重命名。技能文件名没有变化。", "category.deleted": "已删除分类「{name}」。技能回到未分类，没有进回收站。", "category.assigned": "已将 {name} 归入「{category}」。文件没有移动。",        "category.dragTip": "拖拽调整顺序或移动到其他分类", "category.moved": "已调整技能 {name} 的分类或顺序。", "category.moveUp": "上移分类", "category.moveDown": "下移分类", "category.sortByName": "按名称排序分类", "category.reordered": "已调整分类「{name}」的顺序。", "category.sorted": "已按名称为分类排序。", "confirm.category.title": "删除分类？", "confirm.category.desc": "「{name}」会消失，里面的技能回到未分类。文件不会移动。", "error.category.duplicate": "已有同名分类: {name}", "error.category.name": "分类名称不能为空，且不能超过 64 个字符", "error.category.notFound": "分类不存在", "error.category.root": "技能来源不存在: {root}", "error.category.position": "技能排序位置无效", "error.category.target": "排序目标不属于目标分类",
@@ -80,7 +80,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         "summary.group.one": "{count} skill", "summary.group.other": "{count} skills", "format.locale": "en-US", "format.warningSeparator": "; ",
         "title": "Skills", "desc": "Load and manage Agent Skills on this computer in one place.", "link.project": "GitHub", "link.feedback": "Issues",
         "btn.create": "Create skill", "btn.add": "Add", "btn.import": "Import", "btn.refresh": "Refresh", "btn.cancel": "Cancel", "btn.close": "Close", "btn.detail": "View details", "btn.more": "More", "btn.trash": "Move to trash", "btn.restore": "Restore", "btn.delete.forever": "Delete forever", "btn.file.pick": "Choose file", "btn.folder.pick": "Choose folder", "btn.import.now": "Install", "btn.create.now": "Create skill", "btn.disable": "Disable", "btn.enable": "Enable", "btn.confirm": "Confirm",
-        "status.enabled": "Enabled", "status.disabled": "Disabled", "status.invalid": "Needs attention", "status.shadowed": "Shadowed",
+        "status.enabled": "Enabled", "status.disabled": "Disabled", "status.invalid": "Needs attention", "status.shadowed": "Shadowed", "status.unused": "Unused for 15+ days",
         "summary.total.one": "{count} skill", "summary.total.other": "{count} skills", "summary.enabled.one": "{count} enabled", "summary.enabled.other": "{count} enabled", "summary.disabled.one": "{count} disabled", "summary.disabled.other": "{count} disabled", "summary.shadowed.one": "{count} shadowed", "summary.shadowed.other": "{count} shadowed", "summary.invalid.one": "{count} diagnostic", "summary.invalid.other": "{count} diagnostics", "table.skill": "Skill name and description", "table.status": "Invocation status",
         "filter.workspace": "Workspace", "filter.source": "Source", "filter.all": "All sources", "filter.option": "{name} ({count})", "search": "Search", "search.placeholder": "Search skill names, descriptions or notes", "search.clear": "Clear search",
         "empty.search": "No matching skills.", "empty.source": "This source does not exist or has no skills yet.", "loading": "Loading skills…", "note.missing": "No description provided", "skill.linked": "External directory link, read-only", "source.toggle": "Toggle source", "skill.toggle": "Toggle skill", "category.toggle": "Toggle category", "category.create": "New category", "category.uncategorized": "Uncategorized", "category.assign": "Move to {name}", "category.rename": "Rename", "category.delete": "Delete category", "category.note": "Categories stay in this source and do not move files.", "category.name": "Category name", "category.empty": "No skills yet. Use More on a skill to place it here.", "category.progress": "{count} · {enabled}/{usable} enabled", "category.actions": "Category actions", "category.created": "Added category “{name}”. No directory was created.", "category.renamed": "Renamed. Skill file names are unchanged.", "category.deleted": "Deleted category “{name}”. Skills returned to Uncategorized and were not trashed.", "category.assigned": "Moved {name} to “{category}”. The file was not moved.",        "category.dragTip": "Drag to reorder or move to another category", "category.moved": "Updated the category or order for {name}.", "category.moveUp": "Move category up", "category.moveDown": "Move category down", "category.sortByName": "Sort categories by name", "category.reordered": "Updated category order for “{name}”.", "category.sorted": "Categories sorted by name.", "confirm.category.title": "Delete category?", "confirm.category.desc": "“{name}” will be removed. Its skills return to Uncategorized. Files are not moved.", "error.category.duplicate": "A category with this name already exists: {name}", "error.category.name": "Category name is required and must be at most 64 characters", "error.category.notFound": "Category not found", "error.category.root": "Skill source not found: {root}", "error.category.position": "Invalid skill ordering position", "error.category.target": "The target skill is not in the destination category",
@@ -320,6 +320,20 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       });
     }
     function skillStatus(skill: Partial<SkillView>) { return skill.shadowedBy ? "shadowed" : skill.loadable === false ? "invalid" : isSkillEnabled(skill) ? "enabled" : "disabled"; }
+    // 长期未使用：lastUsedAt 由宿主扫描会话日志得出。0 = 日志里从未记录，undefined = 没扫到（按"用过"处理，避免把整柜技能误判成可停用）。
+    var UNUSED_DAYS = 15;
+    function isSkillUnused(skill: Partial<SkillView>, now: number) {
+      var last = typeof skill.lastUsedAt === "number" ? skill.lastUsedAt : -1;
+      if (last < 0) return false;
+      if (last === 0) return true;
+      return now - last >= UNUSED_DAYS * 86400000;
+    }
+    // 调用状态筛选：启停状态走 skillStatus，"长期未使用"是独立维度，不能混进徽章口径。
+    function matchesStatusFilter(skill: Partial<SkillView>, status: string, now: number) {
+      if (!status) return true;
+      if (status === "unused") return isSkillUnused(skill, now);
+      return skillStatus(skill) === status;
+    }
     function countSkillStatuses(list: {skill: Partial<SkillView>}[]) {
       var summary: Record<string, number> = { total: list.length, enabled: 0, disabled: 0, shadowed: 0, invalid: 0 };
       list.forEach(function (row) { summary[skillStatus(row.skill)]++; });
@@ -1112,7 +1126,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         h("div", { className: "dssm-skill-copy" }, h("div", { className: "dssm-name" }, skillName, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)), h("div", { className: "dssm-skill-actions" }, skillActions));
       }
       var rows = roots.flatMap(function (root) { return (root.skills || []).map(function (skill) { return { root: root, skill: skill }; }); });
-      var filteredRows = rows.filter(function (row) { return (!activeSource || row.root.key === activeSource) && (!filters.status || skillStatus(row.skill) === filters.status) && matchSkillQuery(Object.assign({}, row.skill, { rootLabel: rootDisplayName(t, row.root) }), query); });
+      var filteredRows = rows.filter(function (row) { return (!activeSource || row.root.key === activeSource) && (!filters.status || matchesStatusFilter(row.skill, filters.status, Date.now())) && matchSkillQuery(Object.assign({}, row.skill, { rootLabel: rootDisplayName(t, row.root) }), query); });
       var summary = countSkillStatuses(rows);
       var enabledDescriptionTokens = sumEnabledDescriptionTokens(rows);
       function sourceExtra(root: RootView, workspacePath: string | undefined, displayName: string) {
@@ -1504,6 +1518,8 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         { value: "status:disabled", label: t("status.disabled") },
         { value: "status:shadowed", label: t("status.shadowed") },
         { value: "status:invalid", label: t("status.invalid") },
+        { type: "separator" as const },
+        { value: "status:unused", label: t("status.unused") },
       ];
       var statusText = filters.status ? t("status." + filters.status) : t("filter.statusAll");
       var statusGroupLabel = filters.group === "repo" ? statusText + " · " + t("group.byRepo") : statusText;
