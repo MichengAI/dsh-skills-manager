@@ -1,36 +1,19 @@
 // 只给当前支持的宿主钉 Cordis。插件版本跟该宿主自己的 Cordis 线。
 const CORDIS_PINS = Object.freeze({
+  // 只覆盖仍支持的里程碑宿主；0.3.0-rc.1 起官方把 Cordis 转为稳定版。
   "0.2.2-rc.1": "4.1.0",
-  "0.2.2-rc.2": "4.1.0",
-  "0.2.2-rc.3": "4.1.0",
-  "0.2.2-rc.4": "4.1.0",
   "0.2.2-rc.5": "4.1.0",
-  "0.2.3-alpha.2": "4.2.0-alpha.1",
-  "0.2.3-alpha.3": "4.2.0-alpha.2",
   "0.2.3-alpha.4": "4.2.0-alpha.3",
-  "0.3.0-alpha.1": "4.2.0-alpha.4",
+  "0.3.0-rc.1": "4.2.0",
 });
 const CORDIS_PLUGIN_PINS = Object.freeze({
+  // 只保留里程碑宿主用到的 Cordis 线：4.1.0（0.2.2 代）、4.2.0-alpha.3（0.2.3-alpha.4）、4.2.0（0.3.0-rc.1 起的稳定版）。
   "4.1.0": {
     "@deepseek-ai/cordis-plugin-group": "1.1.0",
     "@deepseek-ai/cordis-plugin-hmr": "1.1.0",
     "@deepseek-ai/cordis-plugin-include": "1.1.0",
     "@deepseek-ai/cordis-plugin-loader": "1.1.0",
     "@deepseek-ai/cordis-plugin-timer": "1.2.0",
-  },
-  "4.2.0-alpha.1": {
-    "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.1",
-    "@deepseek-ai/cordis-plugin-hmr": "1.2.0-alpha.1",
-    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.1",
-    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.1",
-    "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.1",
-  },
-  "4.2.0-alpha.2": {
-    "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.2",
-    "@deepseek-ai/cordis-plugin-hmr": "1.2.0-alpha.2",
-    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.2",
-    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.2",
-    "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.2",
   },
   "4.2.0-alpha.3": {
     "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.3",
@@ -39,12 +22,12 @@ const CORDIS_PLUGIN_PINS = Object.freeze({
     "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.3",
     "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.3",
   },
-  "4.2.0-alpha.4": {
-    "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.4",
-    "@deepseek-ai/cordis-plugin-hmr": "1.2.0-alpha.4",
-    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.4",
-    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.4",
-    "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.4",
+  "4.2.0": {
+    "@deepseek-ai/cordis-plugin-group": "1.2.0",
+    "@deepseek-ai/cordis-plugin-hmr": "1.2.0",
+    "@deepseek-ai/cordis-plugin-include": "1.2.0",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0",
+    "@deepseek-ai/cordis-plugin-timer": "1.3.0",
   },
 });
 
