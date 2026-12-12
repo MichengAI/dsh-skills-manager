@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CreateInput, ScopeOptions } from './types.js';
 import type { ProviderCandidate, createSkill, getProviderSkill } from './core.js';
-/** 七版宿主实际使用的最小服务契约，兼容旧版可选服务与返回值。 */
+/** 当前宿主矩阵共同使用的最小服务契约，兼容旧版可选服务与返回值。 */
 export interface ProviderControl {
     invalidate: () => void;
     signal?: AbortSignal;

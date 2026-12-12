@@ -200,4 +200,36 @@ assert.ok(!inject.includes("sandboxPolicy"), "sandboxPolicy 不作为全插件�
   assert.deepEqual(decision, { kind: "allow" });
 }
 
+// 用例 7：sandboxPolicy 已给出明确模式时，不得再读已弃用的 sessionProjections.stateOf
+{
+  let nextCalled = false;
+  let projectionReads = 0;
+  rawCtx.sandboxPolicy = {
+    resolve() {
+      return { mode: "read-only", workspaceRoot: "/workspace" };
+    },
+  };
+  rawCtx.sessionProjections = {
+    stateOf() {
+      projectionReads += 1;
+      return "danger-full-access";
+    },
+  };
+  const exec = {
+    name: "create_skill",
+    arguments: { name: "test-skill-7", description: "desc", body: "body" },
+    agent: {
+      session: { id: "s7", header: { cwd: "/workspace" } },
+    },
+  };
+  const decision = await preExecuteHandler(exec, () => {
+    nextCalled = true;
+    return Promise.resolve({ kind: "allow" });
+  });
+
+  assert.equal(projectionReads, 0, "策略服务已应答时不得调用弃用的 sessionProjections.stateOf");
+  assert.equal(nextCalled, false, "read-only 下必须请求审批");
+  assert.equal(decision?.kind, "ask");
+}
+
 console.log("create-skill-approval tests passed");

@@ -439,9 +439,13 @@ function isDangerFullAccess(ctx: HostContext, exec?: { agent?: unknown }): boole
     const sandboxPolicy = safeGetService<{ resolve?: (req: unknown) => { mode?: string } }>(ctx, "sandboxPolicy")
       || safeGetService<{ resolve?: (req: unknown) => { mode?: string } }>(agent?.ctx, "sandboxPolicy");
 
+    // 现代宿主的 sandboxPolicy.resolve 是权威来源，且它本身就从 sandboxMode 投影读出模式。
+    // 只要它给出明确模式，就不再回头读已弃用的 sessionProjections.stateOf（0.3.0 起该 API
+    // 会打 deprecation 警告），避免读取同一份状态两次、语义还互相矛盾。
     if (sandboxPolicy && typeof sandboxPolicy.resolve === "function") {
       const resolved = sandboxPolicy.resolve(session ? { session } : {});
       if (resolved?.mode === "danger-full-access") return true;
+      if (typeof resolved?.mode === "string" && resolved.mode) return false;
     }
 
     const sessionProjections = safeGetService<{ stateOf?: (session: unknown, key: string) => unknown }>(ctx, "sessionProjections")
