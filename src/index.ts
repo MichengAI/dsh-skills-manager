@@ -51,6 +51,7 @@ import { attachProvenance } from "./provenance.js";
 import { listClawHub, searchClawHub } from "./clawhub-catalog.js";
 import { searchSkillsSh } from "./skills-sh-catalog.js";
 import { loadCatalogPackage, readCatalogSkill } from "./catalog-skill.js";
+import { cachedSkillUsage } from "./usage-scan.js";
 
 const name = "skills-manager";
 const inject = ["skills", "tools", "sessions"];
@@ -610,9 +611,18 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     catch (caught) { const error = caught as CodedError; snapshot.warnings.push({ code: "error.repo.state", error: error.message }); }
     return snapshot;
   };
+  // 给每个技能挂上"最近一次被会话加载"的时间戳，供界面筛出长期未使用的技能。
+  // 扫描失败时保持 undefined：客户端把"没扫到"当作有使用，不会把整柜技能误判成可停用。
+  const attachUsage = async <T extends { roots: RootView[]; warnings: Diagnostic[] }>(snapshot: T) => {
+    try {
+      const usage = await cachedSkillUsage();
+      for (const root of snapshot.roots) for (const skill of root.skills || []) skill.lastUsedAt = usage.lastUsed[skill.name] ?? 0;
+    } catch { /* 日志读不到就退化成"全部当作使用过" */ }
+    return snapshot;
+  };
   const stateWithSources = async (req: Request) => {
     const presetRoots = await getPresetRootsCached(ctx, true);
-    return attachSources(await state({ ...projectOptions(req.headers.get("x-dsh-skills-session")), presetRoots }));
+    return attachUsage(await attachSources(await state({ ...projectOptions(req.headers.get("x-dsh-skills-session")), presetRoots })));
   };
 
   const handlePost = async (
@@ -845,7 +855,7 @@ function apply(ctx: HostContext, config?: PluginConfig) {
       methods: ["POST"],
       fetch: (req) => handlePost(req, async (b) => {
         const snapshot = await workspaceSkills(b.workspace, registeredWorkspacePaths(ctx));
-        return "roots" in snapshot ? attachSources(snapshot) : snapshot;
+        return "roots" in snapshot ? attachUsage(await attachSources(snapshot)) : snapshot;
       }),
     },
     {

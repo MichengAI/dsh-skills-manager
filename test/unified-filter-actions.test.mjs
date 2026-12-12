@@ -108,8 +108,8 @@ test("SourceSelect 普通下拉多段结构与 selectedIds 透传验证", () => 
   const tree = view.type(view.props);
   findNodes(tree);
 
-  const statusMenu = capturedMenus.find((m) => m.items?.length === 10);
-  assert.ok(statusMenu, "必须包含 10 个条目的综合状态与分组 Menu");
+  const statusMenu = capturedMenus.find((m) => m.items?.length === 12);
+  assert.ok(statusMenu, "必须包含 12 个条目的综合状态与分组 Menu");
 
   assert.deepEqual(statusMenu.selectedIds, ["group:", "status:"], "默认多选高亮必须正确透传");
 
@@ -122,6 +122,11 @@ test("SourceSelect 普通下拉多段结构与 selectedIds 透传验证", () => 
   assert.equal(items[4].type, "label", "第 5 项为状态标题");
   assert.equal(items[4].text, t("filter.status"));
   assert.equal(items[5].id, "status:");
+
+  // 15 天未使用：与启停状态分开，放在最后一段，避免混进状态徽章口径
+  assert.equal(items[10].type, "separator", "第 11 项为分割线");
+  assert.equal(items[11].id, "status:unused");
+  assert.equal(items[11].label, t("status.unused"));
 });
 
 test("onStatusGroupChange 真实解析行为与变异防护（彻底避免切片偏移 bug）", async () => {
