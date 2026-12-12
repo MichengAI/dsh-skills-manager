@@ -211,6 +211,12 @@ export interface Repository extends RepositorySource {
     id: string;
     skills: RepositorySkill[];
     commit: string | null;
+    /** 扫描时解析到的默认分支名；仅在未指定 ref 时记录，旧状态缺失表示未知。 */
+    defaultBranch?: string | null;
+    /** GitHub 星标数；null 表示最近一次拉取失败，undefined 表示旧状态尚未记录。 */
+    stars?: number | null;
+    /** 最近一次成功拉取星标的时间（ISO）；用于按 TTL 决定是否重拉。 */
+    starsAt?: string | null;
     refreshedAt: string | null;
     error: Diagnostic | null;
 }

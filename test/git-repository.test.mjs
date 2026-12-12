@@ -80,7 +80,18 @@ try {
     { maxBytes: 10 * 1024 * 1024 }
   );
   assert.equal(fetchRes.commit, realCommitSha, "Tag 引用正确解引用为对应 Commit SHA");
+  assert.equal(fetchRes.defaultBranch, null, "指定 ref 时不记录默认分支");
   assert.equal(await readFile(join(checkoutDest, "skills/test-skill/SKILL.md"), "utf8"), skillDoc);
+
+  // 未指定 ref 时记录默认分支名，供界面显示「默认分支 <分支名>」
+  const defaultDest = join(sandbox, "checkout-default");
+  const defaultRes = await fetchGitRepository(
+    { owner: "local", name: "remote-repo", ref: "", subdirectory: "", url: remoteDir },
+    defaultDest,
+    { maxBytes: 10 * 1024 * 1024 }
+  );
+  const defaultBranchName = execFileSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd: remoteDir, encoding: "utf8" }).trim();
+  assert.equal(defaultRes.defaultBranch, defaultBranchName, "未指定 ref 时记录远端默认分支名");
 
   // 验证超限拦截
   const tinyDest = join(sandbox, "checkout-tiny");

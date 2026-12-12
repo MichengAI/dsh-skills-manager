@@ -355,8 +355,11 @@ const clientSource = await readFile(
   new URL("../src/client.ts", import.meta.url),
   "utf8",
 );
+const packageName = JSON.parse(
+  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+).name;
 ok(
-  clientBundle.includes('id: "@michengai/dsh-skills-manager"'),
+  clientBundle.includes(`id: ${JSON.stringify(packageName)}`),
   "client registers the scoped package module ID",
 );
 ok(
