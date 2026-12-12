@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.10] - 2026-12-12
+
+### DeepSeek Harness 0.3.0 Host Compatibility
+
+- **Install and update on DeepSeek Harness 0.3.0 hosts**: the 0.3.0 host generation now admits Skills Manager, so `@latest` installs and updates are no longer refused as an incompatible plugin version. Verified on the official `0.3.0-alpha.1` host while the existing `0.2.2-rc.1` through `0.2.3-alpha.4` verification stays valid; the supported range now runs from `0.2.2-rc.1` through every `0.3.x` release, and the `0.4.0` generation remains blocked.
+- **No more host deprecation warnings in restricted sandboxes**: creating a skill in a read-only or workspace-write session no longer makes the host warn about the way the session's sandbox mode is read. Approval prompts appear under exactly the same conditions as before.
+
 ## [1.5.9] - 2026-12-10
 
 ### Hide Deleted Workspaces in Project Skills Selector
