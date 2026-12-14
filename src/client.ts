@@ -8,7 +8,7 @@ type SelectionResult = UploadSelection | {error: Diagnostic};
 type ScannedCustomSource = {path: string; label: string; group: string; depth: number; skillCount: number; conflict: boolean; registered: boolean};
 type CustomSourceScanResult = {ok: true; root: string; candidates: ScannedCustomSource[]};
 type ResultMessage = {ok: boolean; text: string; warning?: boolean; scope?: string};
-type ConfirmModal = {type: 'trash-confirm'; root: string; name: string; workspace?: string} | {type: 'delete-confirm'; id: string; name: string} | {type: 'category-create'; root: string; workspace?: string} | {type: 'category-rename'; root: string; id: string; name: string; workspace?: string} | {type: 'category-delete'; root: string; id: string; name: string; workspace?: string} | {type: 'category-add'; root: string; id: string; name: string; workspace?: string; skills: {name: string; declaredName?: string; description?: string; currentCatName: string}[]} | {type: 'root-path'; root: string; label: string; path: string; defaultPath?: string} | {type: 'skill-note'; root: string; name: string; note: string; workspace?: string};
+type ConfirmModal = {type: 'trash-confirm'; root: string; name: string; workspace?: string} | {type: 'delete-confirm'; id: string; name: string} | {type: 'category-create'; root: string; workspace?: string} | {type: 'category-rename'; root: string; id: string; name: string; workspace?: string} | {type: 'category-delete'; root: string; id: string; name: string; workspace?: string} | {type: 'category-add'; root: string; id: string; name: string; workspace?: string; skills: {name: string; declaredName?: string; description?: string; currentCatName: string}[]} | {type: 'root-path'; root: string; label: string; path: string; defaultPath?: string; workspace?: string} | {type: 'skill-note'; root: string; name: string; note: string; workspace?: string};
 type ModalState = 'detail' | 'create' | 'import' | ConfirmModal | null;
 import { createRepositoryUI, repositoryLocales } from "./repository-ui.js";
 import { createDestinationKit, defaultDestination, destinationPayload, destinationReady, destinationLocales, destinationCss, type DestinationValue } from "./destination-picker.js";
@@ -136,7 +136,9 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         "warning.rootPath.corrupt": "技能目录配置不可读，已使用默认目录：{path}", "warning.rootPath.missing": "自定义技能目录不存在：{path}",
         "customSource.title": "自定义来源", "customSource.add": "添加来源",
         "customSource.desc": "登记清单外的 Agent 技能目录：只读取，不移动也不改动第三方文件。也可以填产品总目录点「扫描子目录」，自动找出各子目录下的 skills。",
+        "customSource.workspaceDesc": "为当前工作区登记只读技能目录（支持相对路径如 .my-agent/skills 或完整路径），也可填 . 点「扫描子目录」自动发现。",
         "customSource.path": "技能目录（含 SKILL.md 的上一级）", "customSource.path.placeholder": "例如 D:\\tools\\my-agent\\skills",
+        "customSource.workspacePath.placeholder": "例如 .my-agent/skills 或完整目录路径",
         "customSource.label": "显示名（留空则用目录名）", "customSource.label.placeholder": "例如 My Agent",
         "customSource.scan": "扫描子目录", "customSource.scanning": "扫描中…",
         "customSource.scanResult": "在 {path} 下找到 {count} 个技能目录", "customSource.skillCount.one": "{count} 个技能", "customSource.skillCount.other": "{count} 个技能",
@@ -164,7 +166,9 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         "warning.rootPath.corrupt": "The skills folder settings could not be read; defaults are in use: {path}", "warning.rootPath.missing": "The custom skills folder does not exist: {path}",
         "customSource.title": "Custom sources", "customSource.add": "Add source",
         "customSource.desc": "Register skill folders for agents that are not in the built-in list. Read-only: nothing is moved or modified. You can also point at a product folder and scan for the skills folders inside it.",
+        "customSource.workspaceDesc": "Register read-only skill folders for this workspace (supports relative paths like .my-agent/skills or a full path). You can also enter . and click Scan subfolders.",
         "customSource.path": "Skills folder (the parent of SKILL.md files)", "customSource.path.placeholder": "e.g. D:\\tools\\my-agent\\skills",
+        "customSource.workspacePath.placeholder": "e.g. .my-agent/skills or a full folder path",
         "customSource.label": "Display name (empty uses the folder name)", "customSource.label.placeholder": "e.g. My Agent",
         "customSource.scan": "Scan subfolders", "customSource.scanning": "Scanning…",
         "customSource.scanResult": "Found {count} skills folders under {path}", "customSource.skillCount.one": "{count} skill", "customSource.skillCount.other": "{count} skills",
@@ -313,10 +317,10 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       ].concat(invocationLabels).some(function (value) { return String(value == null ? "" : value).toLowerCase().includes(q); });
     }
     function filterSkills<T extends SearchSkill>(list: T[], options?: {rootKey?: string; query?: unknown}) { var rootKey = options && options.rootKey != null ? options.rootKey : ""; return list.filter(function (skill) { return (!rootKey || skill.rootKey === rootKey) && matchSkillQuery(skill, options && options.query); }); }
-    function visibleSkillRoots<T extends {mutable?: boolean; exists?: boolean; overridden?: boolean}>(roots: T[]) {
+    function visibleSkillRoots<T extends {mutable?: boolean; exists?: boolean; overridden?: boolean; custom?: boolean}>(roots: T[]) {
       return (roots || []).filter(function (root) {
         // 自定义目录即使已失效也要保留，否则用户没有入口把目录改回去。
-        return root.mutable || root.overridden === true || root.exists !== false;
+        return root.mutable || root.overridden === true || root.custom === true || root.exists !== false;
       });
     }
     function skillStatus(skill: Partial<SkillView>) { return skill.shadowedBy ? "shadowed" : skill.loadable === false ? "invalid" : isSkillEnabled(skill) ? "enabled" : "disabled"; }
@@ -440,6 +444,11 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
 
     function getRootBrandIcon(key: string) {
       var k = String(key || "").toLowerCase();
+      if (k.startsWith("custom:") || k.startsWith("project-custom:")) {
+        return h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
+          h("path", { fill: "#10b981", d: "M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h2a5 5 0 0 1 5 5v1a3 3 0 0 1 1 2.23V17a3 3 0 0 1-3 3h-1.1A6 6 0 0 1 12 22a6 6 0 0 1-4.9-2H6a3 3 0 0 1-3-3v-1.77A3 3 0 0 1 4 13v-1a5 5 0 0 1 5-5h2V5.73A2 2 0 0 1 10 4a2 2 0 0 1 2-2zm-3 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm-6 5a4 4 0 0 0 6 0H9z" })
+        );
+      }
       if (k === "preset" || k.startsWith("preset-")) {
         return h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
           h("path", { fill: "currentColor", d: "M12 2a2 2 0 0 1 2 2v1.05A7.002 7.002 0 0 1 20 12v1a3 3 0 0 1-3 3h-1v2a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3v-2H7a3 3 0 0 1-3-3v-1a7.002 7.002 0 0 1 6-6.95V4a2 2 0 0 1 2-2zm-3 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z" })
@@ -667,7 +676,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var selectedWorkspaceRef = react.useRef("");
       var workspaceListRequest = react.useRef(0);
       var wls = react.useState<{ loading: boolean; error: string | null }>({ loading: false, error: null }), workspaceList = wls[0], setWorkspaceList = wls[1];
-      var wds = react.useState<Record<string, { loading: boolean; error: string | null; roots: RootView[] }>>({}), workspaceDetails = wds[0], setWorkspaceDetails = wds[1];
+      var wds = react.useState<Record<string, { loading: boolean; error: string | null; roots: RootView[]; warnings?: Diagnostic[] }>>({}), workspaceDetails = wds[0], setWorkspaceDetails = wds[1];
       var us = react.useState<UploadSelection | null>(null), upload = us[0], setUpload = us[1];
       var rps = react.useState(""), rootPathValue = rps[0], setRootPathValue = rps[1];
       var rpk = react.useState(false), rootPathPicking = rpk[0], setRootPathPicking = rpk[1];
@@ -716,11 +725,15 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       react.useEffect(function () { refresh(false); }, []);
       function post<K extends keyof ApiRoutes>(path: K, body: unknown, successKey?: string | null, successParams?: object): Promise<ApiRoutes[K]> { if (inflightRef.current) return Promise.reject({ error: "operation already in progress" }); inflightRef.current = true; setBusy(true); setResult(null); return sessionApi(path, { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(body || {}) }).then(function (data) { setResult({ ok: true, text: successKey ? t(successKey, successParams || data || {}) : t("result.updated") }); var scopedWorkspace = body && typeof (body as { workspace?: unknown }).workspace === "string" ? (body as { workspace: string }).workspace : ""; return Promise.all([refresh(true), scopedWorkspace ? loadWorkspaceDetail(scopedWorkspace) : null]).then(function () { return data; }); }).catch(function (error) { setResult({ ok: false, text: t("error.action", { error: translateError(t, error) }) }); throw error; }).finally(function () { inflightRef.current = false; setBusy(false); }); }
       function openDetail(root: RootView, skill: SkillView, workspacePath?: string) { setBusy(true); setDetail(null); setDetailSkill(skill); setCopyState("idle"); setModal("detail"); sessionApi("/detail", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(workspacePath ? { root: root.key, name: skill.name, workspace: workspacePath } : { root: root.key, name: skill.name }) }).then(setDetail).catch(function (error) { setResult({ ok: false, text: t("error.action", { error: translateError(t, error) }) }); setDetailSkill(null); setModal(null); }).finally(function () { setBusy(false); }); }
-      function openRootPath(root: RootView) {
+      function openRootPath(root: RootView, workspacePath?: string) {
+        var displayName = workspacePath ? rootDisplayName(t, Object.assign({}, root, { projectName: undefined })) : rootDisplayName(t, root);
         setRootPathValue(root.path || "");
         setRootPathPicking(false);
         setRootPathError(null);
-        setModal({ type: "root-path", root: root.key, label: rootDisplayName(t, root), path: root.path || "", defaultPath: root.defaultPath });
+        setCustomSourceOpen(false);
+        setCustomSourceScan(null);
+        setCustomSourceError(null);
+        setModal({ type: "root-path", root: root.key, label: displayName, path: root.path || "", defaultPath: root.defaultPath, ...(workspacePath ? { workspace: workspacePath } : {}) });
       }
       // 浏览走宿主自己的目录选择器（桌面端是系统文件夹对话框），选中的路径只回填输入框。
       function pickRootPathDirectory() {
@@ -736,9 +749,9 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       }
       function saveRootPath(value: string | null) {
         var target = modal && typeof modal === "object" && modal.type === "root-path" ? modal : null;
-        if (!target) return;
+        if (!target || !target.root) return;
         setRootPathError(null);
-        post("/root-path", { key: target.root, path: value }, value === null ? "rootPath.resetDone" : "rootPath.saved", { name: target.label })
+        post("/root-path", target.workspace ? { key: target.root, path: value, workspace: target.workspace } : { key: target.root, path: value }, value === null ? "rootPath.resetDone" : "rootPath.saved", { name: target.label })
           .then(function () { setModal(null); })
           .catch(function (error) { setRootPathError(translateError(t, error)); });
       }
@@ -758,9 +771,10 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       function scanCustomSourceDirectory() {
         var target = (customSourcePath || "").trim();
         if (!target) return;
+        var modalWorkspace = modal && typeof modal === "object" && modal.type === "root-path" ? modal.workspace : undefined;
         setCustomSourceBusy(true);
         setCustomSourceError(null);
-        sessionApi("/custom-source-scan", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify({ path: target }) })
+        sessionApi("/custom-source-scan", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(modalWorkspace ? { path: target, workspace: modalWorkspace } : { path: target }) })
           .then(function (data) { setCustomSourceScan(data); })
           .catch(function (error) { setCustomSourceScan(null); setCustomSourceError(translateError(t, error)); })
           .finally(function () { setCustomSourceBusy(false); });
@@ -768,18 +782,21 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       function submitCustomSources(list: {label: string; path: string; group?: string}[]) {
         var sources = list.filter(function (item) { return item && item.path; });
         if (!sources.length || customSourceBusy) return;
+        var currentModal = modal && typeof modal === "object" && modal.type === "root-path" ? modal : null;
+        var modalWorkspace = currentModal ? currentModal.workspace : undefined;
         setCustomSourceBusy(true);
         setCustomSourceError(null);
         setResult(null);
-        sessionApi("/custom-source-add", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify({ sources: sources }) })
+        sessionApi("/custom-source-add", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(modalWorkspace ? { sources: sources, workspace: modalWorkspace } : { sources: sources }) })
           .then(function (data) {
             var count = data && Array.isArray(data.added) ? data.added.length : sources.length;
-            return refresh(true).then(function () {
+            return Promise.all([refresh(true), modalWorkspace ? loadWorkspaceDetail(modalWorkspace) : null]).then(function () {
               setResult({ ok: true, text: t("customSource.added", { count: count }) });
               setCustomSourceScan(null);
               setCustomSourcePath("");
               setCustomSourceLabel("");
               setCustomSourceOpen(false);
+              if (modalWorkspace && (!currentModal || !currentModal.root)) setModal(null);
             });
           })
           .catch(function (error) { setCustomSourceError(translateError(t, error)); })
@@ -788,8 +805,18 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       function removeCustomSourceEntry(root: string) {
         if (busy) return;
         var removedPath = rootPathValue;
-        post("/custom-source-remove", { id: root }, "customSource.removed")
+        var currentModal = modal && typeof modal === "object" && modal.type === "root-path" ? modal : null;
+        var modalWorkspace = currentModal ? currentModal.workspace : undefined;
+        post("/custom-source-remove", modalWorkspace ? { id: root, workspace: modalWorkspace } : { id: root }, "customSource.removed")
           .then(function () {
+            if (modalWorkspace) {
+              return loadWorkspaceDetail(modalWorkspace).then(function (freshDetail) {
+                var remaining = (freshDetail && Array.isArray(freshDetail.roots) ? freshDetail.roots : [])
+                  .filter(function (r: RootView) { return r.custom === true && r.key !== root; });
+                if (remaining[0]) openRootPath(remaining[0], modalWorkspace);
+                else setModal(null);
+              });
+            }
             return sessionApi("/state").then(function (freshData) {
               setSnapshot({ loading: false, error: null, data: freshData });
               var remaining = (freshData && Array.isArray(freshData.roots) ? freshData.roots : [])
@@ -832,6 +859,22 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       function submitImport() { if (!upload || !destinationReady(importDestination, workspaceRows, userDestinations, presetDestinations)) return; buildUploadPayload(upload).then(function (payload) { return post("/upload", Object.assign({}, payload, destinationPayload(importDestination)), null); }).then(function (data) { var summary = summarizeImportResult(t, data); setResult({ ok: summary.ok, warning: summary.warning, text: summary.text }); if (summary.imported) { setModal(null); setUpload(null); } }).catch(function () {}); }
       var overridableRoots = allRoots.filter(function (r) { return !r.mutable && r.scope !== "project" && r.kind !== "preset" && r.scope !== "preset"; });
       function openRootPathPicker() {
+        if (scope === "project") {
+          if (!selectedWorkspace) return;
+          var wsCustomRoots = (selectedDetail?.roots || []).filter(function (r) { return r.custom === true; });
+          if (wsCustomRoots.length) {
+            openRootPath(wsCustomRoots[0], selectedWorkspace);
+          } else {
+            setRootPathValue("");
+            setRootPathPicking(false);
+            setRootPathError(null);
+            setCustomSourcePath("");
+            setCustomSourceLabel("");
+            setModal({ type: "root-path", root: "", label: "", path: "", workspace: selectedWorkspace });
+            openCustomSourceForm();
+          }
+          return;
+        }
         if (!overridableRoots.length) return;
         var target = (activeSource && overridableRoots.find(function (r) { return r.key === activeSource; })) || overridableRoots[0];
         openRootPath(target);
@@ -865,7 +908,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
           var validPaths: Record<string, boolean> = {};
           items.forEach(function (row) { var p = workspacePath(row); if (p) validPaths[p] = true; });
           setWorkspaceDetails(function (previous) {
-            var next: Record<string, { loading: boolean; error: string | null; roots: RootView[] }> = {};
+            var next: Record<string, { loading: boolean; error: string | null; roots: RootView[]; warnings?: Diagnostic[] }> = {};
             var changed = false;
             Object.keys(previous).forEach(function (key) {
               if (validPaths[key]) next[key] = previous[key];
@@ -890,12 +933,12 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       }
       liveWorkspaceSyncRef.current = { scope: scope, modal: modal, loadWorkspaces: loadWorkspaces };
       // 只读所选登记路径：详情按路径缓存，操作完成后只重新读取原工作区。
-      function loadWorkspaceDetail(path: string) {
+      function loadWorkspaceDetail(path: string): Promise<{ roots?: RootView[]; warnings?: Diagnostic[] } | null> {
         var epoch = workspaceEpoch.current, request = (workspaceRequests.current[path] || 0) + 1;
         workspaceRequests.current[path] = request;
         var current = function () { return epoch === workspaceEpoch.current && request === workspaceRequests.current[path]; };
-        setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: true, error: null, roots: previous[path] ? previous[path].roots : [] } }); });
-        return callApi("/workspace-skills", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify({ workspace: path }) }).then(function (detail) { if (current()) setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: null, roots: detail.roots || [] } }); }); }).catch(function (error) { if (current()) setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: translateError(t, error), roots: [] } }); }); });
+        setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: true, error: null, roots: previous[path] ? previous[path].roots : [], warnings: previous[path] ? previous[path].warnings : [] } }); });
+        return callApi("/workspace-skills", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify({ workspace: path }) }).then(function (detail) { if (current()) setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: null, roots: detail.roots || [], warnings: detail.warnings || [] } }); }); return detail; }).catch(function (error) { if (current()) setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: translateError(t, error), roots: [], warnings: [] } }); }); return null; });
       }
       function refreshWorkspaceDetails() {
         workspaceEpoch.current++;
@@ -1124,8 +1167,8 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
             actions.push(iconButton(t("category.sortByName"), strokeIcon("M2.5 4.5h6M2.5 8h4.5M2.5 11.5h3M11.5 4v8m0 0l-2-2m2 2l2-2"), function () { post("/category-reorder", Object.assign({}, scoped, { direction: "asc" }), "category.sorted"); }, false, busy));
           }
         }
-        // 外部只读来源可以改读取位置；DSH / 官方 Office / 公共 Agent / 预设模式均不由 roots.json 覆盖，不在这里开放。
-        if (!workspacePath && root.mutable !== true && root.native !== true && root.kind !== "preset" && root.scope !== "preset") actions.push(iconButton(t("rootPath.edit"), strokeIcon("M2.5 4.5h3l1.3 1.5h6.7v6h-11z"), function () { openRootPath(root); }, false, busy));
+        // 外部只读来源与工作区自定义来源可以改读取位置；内置 DSH / 官方 Office / 公共 Agent / 预设模式及内置项目只读来源均不在这里开放。
+        if ((!workspacePath && root.mutable !== true && root.native !== true && root.kind !== "preset" && root.scope !== "preset") || (workspacePath && root.custom === true)) actions.push(iconButton(t("rootPath.edit"), strokeIcon("M2.5 4.5h3l1.3 1.5h6.7v6h-11z"), function () { openRootPath(root, workspacePath); }, false, busy));
         if (canToggleSource(root)) actions.push(h(SkillSwitch, { on: root.enabled, disabled: busy, label: t("source.toggle") + " " + displayName, onClick: function () { post(root.enabled ? "/source-disable" : "/source-enable", scoped); } }));
         return h("span", { className: "dssm-source-actions", onClick: function (event: React.MouseEvent) { event.stopPropagation(); } }, actions);
       }
@@ -1267,7 +1310,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         var readonlyRelative = (root.kind === "preset" || root.scope === "preset") && root.native === false && root.mutable === false;
         return h("section", { key: (keyPrefix || "") + root.key, className: "dssm-source", "data-source-key": root.key },
           h("div", { className: "dssm-source-head" },
-            h("button", { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: function () { setExpanded(function (previous) { var next: Record<string, boolean> = {}; next[expansionKey] = !open; return Object.assign({}, previous, next); }); } }, foldChevron(h, open), h("div", { className: "dssm-source-label" }, renderRootIcon(root.key), h("span", { className: "dssm-source-title" }, displayName), h("span", { className: "dssm-count" }, t(countKey("summary.group", filtered.length), { count: filtered.length })), root.overridden ? h("span", { className: "dssm-source-custom" }, t("rootPath.custom")) : readonlyRelative ? h("span", { className: "dssm-source-custom", title: t("preset.readonlyRelativeTitle") }, t("preset.readonlyRelative")) : null, h("span", { className: "dssm-source-path", title: root.overridden ? t("rootPath.overrideTitle", { path: root.defaultPath || "" }) : readonlyRelative ? t("preset.readonlyRelativeTitle") : root.path }, root.path))),
+            h("button", { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: function () { setExpanded(function (previous) { var next: Record<string, boolean> = {}; next[expansionKey] = !open; return Object.assign({}, previous, next); }); } }, foldChevron(h, open), h("div", { className: "dssm-source-label" }, renderRootIcon(root.key), h("span", { className: "dssm-source-title" }, displayName), h("span", { className: "dssm-count" }, t(countKey("summary.group", filtered.length), { count: filtered.length })), (root.overridden || root.custom) ? h("span", { className: "dssm-source-custom" }, t("rootPath.custom")) : readonlyRelative ? h("span", { className: "dssm-source-custom", title: t("preset.readonlyRelativeTitle") }, t("preset.readonlyRelative")) : null, h("span", { className: "dssm-source-path", title: root.overridden ? t("rootPath.overrideTitle", { path: root.defaultPath || "" }) : readonlyRelative ? t("preset.readonlyRelativeTitle") : root.path }, root.path))),
             sourceExtra(root, workspacePath, displayName)),
           open ? h("div", { className: "dssm-source-body", role: "region" }, renderSourceBody(root, filtered, workspacePath, keyPrefix, scopeRows)) : null);
       }
@@ -1453,7 +1496,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
           else if (workspaceList.loading || selectedWorkspace && (!selectedDetail || selectedDetail.loading)) body = h("div", { className: "dssm-empty" }, t("workspace.loading"));
           else if (!selectedWorkspace) body = h("div", { className: "dssm-empty" }, t(workspaceRows.length ? "workspace.unavailable" : "project.empty"));
           else if (selectedDetail?.error) body = h("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.loadFailed", { error: selectedDetail.error }));
-          else if (!rows.length && !query && !filters.status) body = h("div", { className: "dssm-empty" }, t("workspace.noSkills"));
+          else if (!rows.length && !query && !filters.status && !roots.some(function (r) { return r.custom === true; })) body = h("div", { className: "dssm-empty" }, t("workspace.noSkills"));
         }
         return h("div", { key: "sources", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-" + scope, className: "dssm-sources" }, body);
       }
@@ -1520,7 +1563,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         { value: "create", label: t("btn.create") + "…" },
         { value: "import", label: t("import.global") + "…" },
       ];
-      if (scope === "user") {
+      if (scope === "user" || (scope === "project" && !!selectedWorkspace)) {
         addMenuOptions.push({ value: "root-path", label: t("rootPath.manage") + "…" });
       }
 
@@ -1542,7 +1585,13 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
             onChange: onAddAction,
           })
         ) : null)];
-      var content: React.ReactNode[] = ([h("style", { key: "css" }, CSS), h("div", { key: "head-card", className: "dssm-section-card" }, h("div", { key: "head", className: "dssm-head" }, h("div", { className: "dssm-title-block" }, h("div", { className: "dssm-title-row" }, h("h2", { className: "dssm-title" }, t("title")), h("div", { className: "dssm-feedback-links" }, h(PrimitiveButton, { variant: "outline", size: "sm", "aria-label": t("link.project"), icon: h(GithubMark16), onClick: function () { window.open("https://github.com/MichengAI/dsh-skills-manager", "_blank", "noreferrer"); } }, t("link.project")), h(PrimitiveButton, { variant: "outline", size: "sm", "aria-label": t("link.feedback"), icon: h(FeedbackIcon), onClick: function () { window.open("https://github.com/MichengAI/dsh-skills-manager/issues", "_blank", "noreferrer"); } }, t("link.feedback")))), h("p", { className: "dssm-desc" }, t("desc"))))), tabs] as React.ReactNode[]).concat(scope === "trash" || scope === "repositories" ? [] : skillControls, [result && modal !== "import" ? h("div", { key: "result", className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error") }, result.text) : null], (data.warnings || []).map(function (warning, index) { return h("div", { key: "warning-" + index, className: "dssm-feedback dssm-warning", role: "alert" }, translateError(t, warning)); }), [snapshot.error ? h("div", { key: "error", className: "dssm-feedback dssm-error" }, snapshot.error) : null, scope === "repositories" ? repositoryUI.content : snapshot.loading && !snapshot.data ? h("div", { key: "loading", className: "dssm-empty" }, t("loading")) : scope === "trash" ? renderTrash() : renderList()]);
+      var projectWarnings = scope === "project" && selectedDetail && Array.isArray(selectedDetail.warnings)
+        ? selectedDetail.warnings.filter(function (warning) {
+            var key = (warning.code || "") + "|" + (warning.error || "");
+            return !(data.warnings || []).some(function (existing) { return ((existing.code || "") + "|" + (existing.error || "")) === key; });
+          })
+        : [];
+      var content: React.ReactNode[] = ([h("style", { key: "css" }, CSS), h("div", { key: "head-card", className: "dssm-section-card" }, h("div", { key: "head", className: "dssm-head" }, h("div", { className: "dssm-title-block" }, h("div", { className: "dssm-title-row" }, h("h2", { className: "dssm-title" }, t("title")), h("div", { className: "dssm-feedback-links" }, h(PrimitiveButton, { variant: "outline", size: "sm", "aria-label": t("link.project"), icon: h(GithubMark16), onClick: function () { window.open("https://github.com/MichengAI/dsh-skills-manager", "_blank", "noreferrer"); } }, t("link.project")), h(PrimitiveButton, { variant: "outline", size: "sm", "aria-label": t("link.feedback"), icon: h(FeedbackIcon), onClick: function () { window.open("https://github.com/MichengAI/dsh-skills-manager/issues", "_blank", "noreferrer"); } }, t("link.feedback")))), h("p", { className: "dssm-desc" }, t("desc"))))), tabs] as React.ReactNode[]).concat(scope === "trash" || scope === "repositories" ? [] : skillControls, [result && modal !== "import" ? h("div", { key: "result", className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error") }, result.text) : null], (data.warnings || []).map(function (warning, index) { return h("div", { key: "warning-" + index, className: "dssm-feedback dssm-warning", role: "alert" }, translateError(t, warning)); }), projectWarnings.map(function (warning, index) { return h("div", { key: "project-warning-" + index, className: "dssm-feedback dssm-warning", role: "alert" }, translateError(t, warning)); }), [snapshot.error ? h("div", { key: "error", className: "dssm-feedback dssm-error" }, snapshot.error) : null, scope === "repositories" ? repositoryUI.content : snapshot.loading && !snapshot.data ? h("div", { key: "loading", className: "dssm-empty" }, t("loading")) : scope === "trash" ? renderTrash() : renderList()]);
 
       if (modal === "create") content.push(h(Modal, { key: "create", title: t("create.title"), closeLabel: t("btn.close"), onClose: function () { setModal(null); } }, h("div", { className: "dssm-form" }, h(DestinationPicker, { t: t, value: createDestination, disabled: busy, allowAgents: true, workspaces: workspaceRows, userDestinations: userDestinations, presetDestinations: presetDestinations, onChange: function (next: Partial<DestinationValue>) { setCreateDestination(Object.assign({}, createDestination, next)); } }), [["name", "create.name", "create.name.placeholder"], ["description", "create.description", "create.description.placeholder"]].map(function (field) {        return h("label", { key: field[0], className: "dssm-field" }, h("span", { className: "dssm-label" }, t(field[1])), h(Input, { value: form[field[0]], placeholder: t(field[2]), onChange: function (e: React.ChangeEvent<HTMLInputElement>) { updateForm(field[0], e.target.value); } })); }), h("label", { className: "dssm-field" }, h("span", { className: "dssm-label" }, t("create.body")), h(Input.TextArea, { rows: 8, value: form.body, placeholder: t("create.body.placeholder"), onChange: function (e: React.ChangeEvent<HTMLTextAreaElement>) { updateForm("body", e.target.value); } })), h("p", { className: "dssm-help" }, t("create.chat.note"))), h("div", { className: "dssm-modal-actions" }, hostButton(t("btn.cancel"), function () { setModal(null); }, "outline"), hostButton(t("btn.create.now"), submitCreate, "primary", busy || !form.name.trim() || !form.description.trim() || !form.body.trim() || !destinationReady(createDestination, workspaceRows, userDestinations, presetDestinations)))));
       if (modal === "import") content.push(h(Modal, { key: "import", className: "dssm-modal-import", title: t("import.title"), closeLabel: t("btn.close"), onClose: function () { pickerOpenRef.current = false; setUpload(null); setResult(null); setModal(null); } },
@@ -1563,53 +1612,61 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       if (modal && typeof modal === "object" && modal.type === "root-path") {
         var rootPathModal = modal as Extract<ConfirmModal, {type: "root-path"}>;
         var scanResult = customSourceScan;
+        var modalWorkspace = rootPathModal.workspace;
+        var modalRoots = modalWorkspace
+          ? (workspaceDetails[modalWorkspace]?.roots || []).filter(function (r) { return r.custom === true; })
+          : overridableRoots;
+        var hasSelectedRoot = !!rootPathModal.root;
+        var isCustomEntry = rootPathModal.root.indexOf("custom:") === 0 || rootPathModal.root.indexOf("project-custom:") === 0;
         content.push(h(Modal, {
           key: "root-path",
-          title: t("rootPath.title", { name: rootPathModal.label }),
+          title: hasSelectedRoot ? t("rootPath.title", { name: rootPathModal.label }) : t("customSource.title"),
           closeLabel: t("btn.close"),
           onClose: function () { setModal(null); setRootPathError(null); }
         },
           h("div", { className: "dssm-form" },
-            h("p", { className: "dssm-note" }, t("rootPath.desc")),
-            overridableRoots.length > 0 ? h("label", { className: "dssm-field" },
-              h("span", { className: "dssm-label" }, t("rootPath.source")),
-              h(SourceSelect, {
-                value: rootPathModal.root,
-                label: t("rootPath.source"),
-                disabled: busy,
-                options: overridableRoots.map(function (r) {
-                  return { value: r.key, label: rootDisplayName(t, r) };
-                }),
-                onChange: function (key: string) {
-                  var next = overridableRoots.find(function (r) { return r.key === key; });
-                  if (next) openRootPath(next);
-                }
-              })
+            hasSelectedRoot ? h(React.Fragment, null,
+              h("p", { className: "dssm-note" }, t("rootPath.desc")),
+              modalRoots.length > 0 ? h("label", { className: "dssm-field" },
+                h("span", { className: "dssm-label" }, t("rootPath.source")),
+                h(SourceSelect, {
+                  value: rootPathModal.root,
+                  label: t("rootPath.source"),
+                  disabled: busy,
+                  options: modalRoots.map(function (r) {
+                    return { value: r.key, label: modalWorkspace ? rootDisplayName(t, Object.assign({}, r, { projectName: undefined })) : rootDisplayName(t, r) };
+                  }),
+                  onChange: function (key: string) {
+                    var next = modalRoots.find(function (r) { return r.key === key; });
+                    if (next) openRootPath(next, modalWorkspace);
+                  }
+                })
+              ) : null,
+              h("label", { className: "dssm-field" },
+                h("span", { className: "dssm-label" }, t("rootPath.label")),
+                h(Input, { value: rootPathValue, placeholder: t("rootPath.placeholder"), disabled: busy, onChange: function (event: React.ChangeEvent<HTMLInputElement>) { setRootPathValue(event.target.value); setRootPathError(null); } })),
+              h("div", { className: "dssm-root-path-actions" },
+                hostButton(t("rootPath.browse"), pickRootPathDirectory, "outline", busy || rootPathPicking),
+                rootPathModal.defaultPath ? hostButton(t("rootPath.reset"), function () { saveRootPath(null); }, "outline", busy) : null,
+                isCustomEntry ? hostButton(t("customSource.remove"), function () { removeCustomSourceEntry(rootPathModal.root); }, "outline", busy) : null),
+              h("p", { className: "dssm-help" }, t("rootPath.defaultHint", { path: rootPathModal.defaultPath || rootPathModal.path })),
+              rootPathError ? h("div", { className: "dssm-feedback dssm-error", role: "alert" }, rootPathError) : null
             ) : null,
-            h("label", { className: "dssm-field" },
-              h("span", { className: "dssm-label" }, t("rootPath.label")),
-              h(Input, { value: rootPathValue, placeholder: t("rootPath.placeholder"), disabled: busy, onChange: function (event: React.ChangeEvent<HTMLInputElement>) { setRootPathValue(event.target.value); setRootPathError(null); } })),
-            h("div", { className: "dssm-root-path-actions" },
-              hostButton(t("rootPath.browse"), pickRootPathDirectory, "outline", busy || rootPathPicking),
-              rootPathModal.defaultPath ? hostButton(t("rootPath.reset"), function () { saveRootPath(null); }, "outline", busy) : null,
-              rootPathModal.root.indexOf("custom:") === 0 ? hostButton(t("customSource.remove"), function () { removeCustomSourceEntry(rootPathModal.root); }, "outline", busy) : null),
-            h("p", { className: "dssm-help" }, t("rootPath.defaultHint", { path: rootPathModal.defaultPath || rootPathModal.path })),
-            rootPathError ? h("div", { className: "dssm-feedback dssm-error", role: "alert" }, rootPathError) : null,
-            h("div", { className: "dssm-custom-sources" },
-              h("div", { className: "dssm-custom-source-head" },
+            h("div", { className: hasSelectedRoot ? "dssm-custom-sources" : "dssm-form", ...(hasSelectedRoot ? {} : { style: { marginTop: 0, paddingTop: 0 } }) },
+              hasSelectedRoot ? h("div", { className: "dssm-custom-source-head" },
                 h("span", { className: "dssm-label" }, t("customSource.title")),
                 hostButton(customSourceOpen ? t("btn.cancel") : t("customSource.add"), function () {
                   if (customSourceOpen) { setCustomSourceOpen(false); setCustomSourceScan(null); setCustomSourceError(null); }
                   else openCustomSourceForm();
-                }, "outline", busy || customSourceBusy)),
-              h("p", { className: "dssm-help" }, t("customSource.desc")),
-              customSourceOpen ? h("div", { className: "dssm-form" },
+                }, "outline", busy || customSourceBusy)) : null,
+              h("p", { className: "dssm-help" }, t(modalWorkspace ? "customSource.workspaceDesc" : "customSource.desc")),
+              (customSourceOpen || !hasSelectedRoot) ? h("div", { className: "dssm-form" },
                 h("label", { className: "dssm-field" },
                   h("span", { className: "dssm-label" }, t("customSource.label")),
                   h(Input, { value: customSourceLabel, maxLength: 48, placeholder: t("customSource.label.placeholder"), disabled: busy || customSourceBusy, onChange: function (event: React.ChangeEvent<HTMLInputElement>) { setCustomSourceLabel(event.target.value); } })),
                 h("label", { className: "dssm-field" },
                   h("span", { className: "dssm-label" }, t("customSource.path")),
-                  h(Input, { value: customSourcePath, placeholder: t("customSource.path.placeholder"), disabled: busy || customSourceBusy, onChange: function (event: React.ChangeEvent<HTMLInputElement>) { setCustomSourcePath(event.target.value); setCustomSourceError(null); } })),
+                  h(Input, { value: customSourcePath, placeholder: t(modalWorkspace ? "customSource.workspacePath.placeholder" : "customSource.path.placeholder"), disabled: busy || customSourceBusy, onChange: function (event: React.ChangeEvent<HTMLInputElement>) { setCustomSourcePath(event.target.value); setCustomSourceError(null); } })),
                 h("div", { className: "dssm-root-path-actions" },
                   hostButton(t("rootPath.browse"), pickCustomSourceDirectory, "outline", busy || customSourceBusy),
                   hostButton(customSourceBusy ? t("customSource.scanning") : t("customSource.scan"), scanCustomSourceDirectory, "outline", busy || customSourceBusy || !(customSourcePath || "").trim()),
@@ -1631,8 +1688,8 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
               ) : null
             )),
           h("div", { className: "dssm-modal-actions" },
-            hostButton(t("btn.cancel"), function () { setModal(null); setRootPathError(null); }, "outline"),
-            hostButton(t("rootPath.save"), function () { saveRootPath((rootPathValue || "").trim()); }, "primary", busy || !(rootPathValue || "").trim()))));
+            hostButton(t(hasSelectedRoot ? "btn.cancel" : "btn.close"), function () { setModal(null); setRootPathError(null); }, "outline"),
+            hasSelectedRoot ? hostButton(t("rootPath.save"), function () { saveRootPath((rootPathValue || "").trim()); }, "primary", busy || !(rootPathValue || "").trim()) : null)));
       }
 
       if (modal === "detail") {

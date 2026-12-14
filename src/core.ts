@@ -49,13 +49,19 @@ const EXTERNAL_SOURCE_ORDER = [
 // 与预设来源区分开，排序排到预设外部来源之后，避免插进既有顺序里改变界面分组。
 export const CUSTOM_SOURCE_PREFIX = "custom:";
 const CUSTOM_SOURCE_ID_RE = /^custom:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const PROJECT_CUSTOM_SOURCE_PREFIX = "project-custom:";
+const PROJECT_CUSTOM_SOURCE_ID_RE = /^project-custom:[a-f0-9]{16}:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_CUSTOM_SOURCES = 32;
+const PROJECT_CUSTOM_RANK_BASE = 350;
 const MAX_CUSTOM_LABEL_LENGTH = 48;
 /** 扫描产品总目录时向下探索的层数（0 = 只看总目录自身的 skills）。 */
 const MAX_SOURCE_SCAN_DEPTH = 2;
 const MAX_SOURCE_SCAN_CANDIDATES = 40;
 export function isCustomSourceKey(key: string) {
-  return typeof key === "string" && key.startsWith(CUSTOM_SOURCE_PREFIX);
+  return typeof key === "string" && (key.startsWith(CUSTOM_SOURCE_PREFIX) || key.startsWith(PROJECT_CUSTOM_SOURCE_PREFIX));
+}
+export function isProjectCustomSourceKey(key: string) {
+  return typeof key === "string" && PROJECT_CUSTOM_SOURCE_ID_RE.test(key);
 }
 function rankSources<T extends {key: string; native?: boolean; rank?: number; localeKey?: string}>(sources: T[], startRank: number) {
   const order = (root: T) => EXTERNAL_SOURCE_ORDER.indexOf(root.key);
@@ -100,6 +106,9 @@ const PROJECT_ROOT_KEY_RE = new RegExp(
     .sort((left, right) => right.length - left.length)
     .join("|")}):[a-f0-9]{16}$`,
 );
+function isProjectRootKey(key: string) {
+  return PROJECT_ROOT_KEY_RE.test(key) || PROJECT_CUSTOM_SOURCE_ID_RE.test(key);
+}
 function projectSourceDefinition(kind?: string) {
   return PROJECT_SOURCES.find((source) => `project-${source.key}` === kind);
 }
@@ -673,7 +682,10 @@ async function nearestProjectRoot(cwd: string) {
 }
 
 async function projectSourceSafe(definition: SkillRoot) {
-  // 只读来源允许目录链接，但重叠来源会绕过用户根的停用策略。
+  // 只读来源与工作区自定义来源允许目录链接，但重叠来源会绕过用户根的停用策略。
+  if (definition.custom && definition.kind === "project-custom") {
+    return !(await overlapsUserSkillRoot(definition.path));
+  }
   const source = projectSourceDefinition(definition.kind);
   if (!source) return false;
   if (!source.mutable)
@@ -760,6 +772,26 @@ export async function projectRoots(projectCwds: string[] = [], diagnostics?: Dia
     for (const candidate of candidates) {
       if (candidate.kind !== "project-dsh" && !(await lstatOrNull(candidate.path)))
         continue;
+      if (await projectSourceSafe(candidate)) roots.push(candidate);
+    }
+    const projectCustom = loadRootPathConfig().projectCustomSources.filter(
+      (item) => pathIdentity(item.projectRoot) === pathIdentity(project.root),
+    );
+    for (let index = 0; index < projectCustom.length; index++) {
+      const custom = projectCustom[index];
+      const candidate: SkillRoot = {
+        ...common,
+        key: custom.id,
+        kind: "project-custom",
+        path: custom.path,
+        label: custom.label,
+        ...(custom.group ? { group: custom.group } : {}),
+        rank: PROJECT_CUSTOM_RANK_BASE + index,
+        mutable: false,
+        native: false,
+        custom: true,
+        toggleable: true,
+      };
       if (await projectSourceSafe(candidate)) roots.push(candidate);
     }
   }
@@ -892,9 +924,13 @@ interface CustomSourceConfig {
   path: string;
   group?: string;
 }
+interface ProjectCustomSourceConfig extends CustomSourceConfig {
+  projectRoot: string;
+}
 interface RootPathConfig {
   paths: Record<string, string>;
   customSources: CustomSourceConfig[];
+  projectCustomSources: ProjectCustomSourceConfig[];
   warnings: Diagnostic[];
 }
 
@@ -918,6 +954,7 @@ function corruptRootPathConfig(file: string, reason: string): RootPathConfig {
   return {
     paths: {},
     customSources: [],
+    projectCustomSources: [],
     warnings: [
       {
         code: "warning.rootPath.corrupt",
@@ -984,6 +1021,56 @@ function parseCustomSources(value: unknown, warnings: Diagnostic[]): CustomSourc
   return accepted;
 }
 
+/** 逐条解析 projectCustomSources：绑定所属 projectRoot，单工作区最多 MAX_CUSTOM_SOURCES 条。 */
+function parseProjectCustomSources(value: unknown, warnings: Diagnostic[]): ProjectCustomSourceConfig[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    warnings.push({
+      code: "warning.rootPath.invalid",
+      params: { path: "projectCustomSources" },
+      error: "工作区自定义来源配置必须是数组，已忽略: projectCustomSources",
+    });
+    return [];
+  }
+  const accepted: ProjectCustomSourceConfig[] = [];
+  const ids = new Set<string>();
+  const countsByProject = new Map<string, number>();
+  const pathsByProject = new Map<string, Set<string>>();
+  for (const entry of value) {
+    const record = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
+    const id = record && typeof record.id === "string" ? record.id.trim() : "";
+    const label = record ? normalizeCustomLabel(record.label) : "";
+    const requested = record && typeof record.path === "string" ? record.path.trim() : "";
+    const projectRootRaw = record && typeof record.projectRoot === "string" ? record.projectRoot.trim() : "";
+    const group = record && typeof record.group === "string" ? normalizeCustomLabel(record.group) : "";
+    const projectRoot = projectRootRaw && isAbsolute(projectRootRaw) ? resolve(projectRootRaw) : "";
+    const projectKey = projectRoot ? pathIdentity(projectRoot) : "";
+    const count = projectKey ? (countsByProject.get(projectKey) ?? 0) : 0;
+    const seenPaths = projectKey ? (pathsByProject.get(projectKey) ?? new Set<string>()) : new Set<string>();
+    const identity = requested && isAbsolute(requested) ? pathIdentity(requested) : "";
+    const expectedPrefix = projectRoot ? `${PROJECT_CUSTOM_SOURCE_PREFIX}${projectIdentity(projectRoot)}:` : "";
+    if (
+      !record || !PROJECT_CUSTOM_SOURCE_ID_RE.test(id) || !label || !requested || !projectRoot ||
+      !id.startsWith(expectedPrefix) || !isAbsolute(requested) || requested.length > MAX_ROOT_PATH_LENGTH ||
+      projectRoot.length > MAX_ROOT_PATH_LENGTH || ids.has(id) || seenPaths.has(identity) || count >= MAX_CUSTOM_SOURCES
+    ) {
+      const key = id || (record && typeof record.id === "string" ? record.id : "projectCustomSources");
+      warnings.push({
+        code: "warning.rootPath.invalid",
+        params: { path: key },
+        error: `工作区自定义来源配置项无效，已忽略: ${key}`,
+      });
+      continue;
+    }
+    ids.add(id);
+    seenPaths.add(identity);
+    pathsByProject.set(projectKey, seenPaths);
+    countsByProject.set(projectKey, count + 1);
+    accepted.push({ id, projectRoot, label, path: resolve(requested), ...(group ? { group } : {}) });
+  }
+  return accepted;
+}
+
 /** 逐条忽略损坏或非法的配置项，不影响其它来源，也不触发 state.json 的 fail-closed。 */
 function readRootPathConfigFile(): RootPathConfig {
   const file = rootPathConfigPath();
@@ -992,7 +1079,7 @@ function readRootPathConfigFile(): RootPathConfig {
     raw = readFileSync(file, "utf8");
   } catch (caught) {
     const error = caught as CodedError;
-    if (error && error.code === "ENOENT") return { paths: {}, customSources: [], warnings: [] };
+    if (error && error.code === "ENOENT") return { paths: {}, customSources: [], projectCustomSources: [], warnings: [] };
     return corruptRootPathConfig(file, "技能目录配置不可读");
   }
   let document: unknown;
@@ -1028,7 +1115,13 @@ function readRootPathConfigFile(): RootPathConfig {
       : undefined,
     warnings,
   );
-  return { paths: accepted, customSources, warnings };
+  const projectCustomSources = parseProjectCustomSources(
+    document && typeof document === "object" && !Array.isArray(document)
+      ? (document as { projectCustomSources?: unknown }).projectCustomSources
+      : undefined,
+    warnings,
+  );
+  return { paths: accepted, customSources, projectCustomSources, warnings };
 }
 
 function loadRootPathConfig(): RootPathConfig {
@@ -1043,12 +1136,12 @@ export function reloadRootPathOverrides() {
 }
 
 /**
- * 原子写入 roots.json。路径覆盖与自定义来源共用同一个文件，写一次同步两个段落，
+ * 原子写入 roots.json。路径覆盖与自定义来源共用同一个文件，写一次同步全部段落，
  * 避免两次写入之间留下半套配置；写入失败时不改动内存里的旧配置。
  */
 async function writeRootPathConfig(
   config: RootPathConfig,
-  next: { paths?: Record<string, string>; customSources?: CustomSourceConfig[] },
+  next: { paths?: Record<string, string>; customSources?: CustomSourceConfig[]; projectCustomSources?: ProjectCustomSourceConfig[] },
 ) {
   const paths = Object.fromEntries(
     Object.entries(next.paths ?? config.paths).sort(([left], [right]) =>
@@ -1056,13 +1149,20 @@ async function writeRootPathConfig(
     ),
   );
   const customSources = next.customSources ?? config.customSources;
+  const projectCustomSources = next.projectCustomSources ?? config.projectCustomSources;
   await fs.mkdir(managerHomePath(), { recursive: true });
   await writeFileAtomically(
     rootPathConfigPath(),
-    `${JSON.stringify({ version: ROOTS_CONFIG_VERSION, paths, customSources }, null, 2)}\n`,
+    `${JSON.stringify({
+      version: ROOTS_CONFIG_VERSION,
+      paths,
+      customSources,
+      ...(projectCustomSources.length ? { projectCustomSources } : {}),
+    }, null, 2)}\n`,
   );
   config.paths = paths;
   config.customSources = customSources;
+  config.projectCustomSources = projectCustomSources;
   config.warnings = [];
 }
 
@@ -1077,40 +1177,82 @@ async function writeRootPathOverrides(
   await writeRootPathConfig(config, { paths });
 }
 
-/** 只读来源目录的共用校验：绝对路径、长度、存在、是目录、不与状态目录或其它来源重叠。 */
+async function resolveProjectRootOption(projectRootInput?: unknown): Promise<{ ok: true; projectRoot: string } | OperationError | null> {
+  if (projectRootInput === undefined) return null;
+  const raw = typeof projectRootInput === "string" ? projectRootInput.trim() : "";
+  if (!raw || !isAbsolute(raw)) {
+    return rootPathError("error.workspace.unregistered", "请选择已登记的工作区");
+  }
+  const found = await nearestProjectRoot(raw);
+  if (!found?.root) {
+    return rootPathError("error.workspace.unavailable", `工作区目录不可用: ${raw}`, {
+      path: raw,
+      ...(found?.code ? { code: found.code } : {}),
+    });
+  }
+  return { ok: true, projectRoot: found.root };
+}
+
+async function overlapsProjectSkillRoot(
+  candidatePath: string,
+  projectRoot: string,
+  excludeKey?: string,
+) {
+  const candidate = await comparisonPath(candidatePath);
+  for (const other of await projectRoots([projectRoot])) {
+    if (other.key === excludeKey) continue;
+    const otherPath = await comparisonPath(other.path);
+    if (
+      isSameOrDescendant(candidate, otherPath) ||
+      isSameOrDescendant(otherPath, candidate)
+    )
+      return other;
+  }
+  return null;
+}
+
+/** 只读来源目录的共用校验：绝对路径（或工作区相对路径）、长度、存在、是目录、不与状态目录或其它来源重叠。 */
 async function validateSourceRootPath(
   requested: string,
-  options: { excludeKey?: string } = {},
+  options: { excludeKey?: string; projectRoot?: string } = {},
 ): Promise<{ ok: true; path: string } | OperationError> {
-  if (!isAbsolute(requested))
+  if (!requested) {
+    return options.projectRoot
+      ? rootPathError("error.rootPath.invalid", `技能目录无效: ${requested}`, { path: requested })
+      : rootPathError("error.rootPath.absolute", `技能目录必须是绝对路径: ${requested}`, { path: requested });
+  }
+  const target = options.projectRoot && !isAbsolute(requested)
+    ? resolve(options.projectRoot, requested)
+    : requested;
+  if (!isAbsolute(target))
     return rootPathError(
       "error.rootPath.absolute",
       `技能目录必须是绝对路径: ${requested}`,
       { path: requested },
     );
-  if (requested.length > MAX_ROOT_PATH_LENGTH)
+  if (target.length > MAX_ROOT_PATH_LENGTH)
     return rootPathError(
       "error.rootPath.tooLong",
-      `技能目录路径超过 ${MAX_ROOT_PATH_LENGTH} 个字符: ${requested}`,
-      { path: requested },
+      `技能目录路径超过 ${MAX_ROOT_PATH_LENGTH} 个字符: ${target}`,
+      { path: target },
     );
   let info;
   try {
-    info = await fs.stat(requested);
+    info = await fs.stat(target);
   } catch {
     return rootPathError(
       "error.rootPath.notFound",
-      `技能目录不存在: ${requested}`,
-      { path: requested },
+      `技能目录不存在: ${target}`,
+      { path: target },
     );
   }
   if (!info.isDirectory())
     return rootPathError(
       "error.rootPath.notDirectory",
-      `技能目录不是文件夹: ${requested}`,
-      { path: requested },
+      `技能目录不是文件夹: ${target}`,
+      { path: target },
     );
-  const candidate = await comparisonPath(requested);
+  const candidate = await comparisonPath(target);
   const managerHome = await comparisonPath(managerHomePath());
   if (
     isSameOrDescendant(managerHome, candidate) ||
@@ -1118,8 +1260,8 @@ async function validateSourceRootPath(
   )
     return rootPathError(
       "error.rootPath.reserved",
-      `技能目录不能与技能管理器的状态目录重叠: ${requested}`,
-      { path: requested },
+      `技能目录不能与技能管理器的状态目录重叠: ${target}`,
+      { path: target },
     );
   // 覆盖后的路径也要参与重叠判断，否则两个来源可以指向同一棵树而绕过去重与停用策略。
   for (const other of userRoots()) {
@@ -1132,10 +1274,20 @@ async function validateSourceRootPath(
       return rootPathError(
         "error.rootPath.overlap",
         `技能目录不能与其它技能来源重叠: ${other.path}`,
-        { path: requested },
+        { path: target },
       );
   }
-  return { ok: true, path: resolve(requested) };
+  if (options.projectRoot) {
+    const projectOverlap = await overlapsProjectSkillRoot(target, options.projectRoot, options.excludeKey);
+    if (projectOverlap) {
+      return rootPathError(
+        "error.rootPath.overlap",
+        `技能目录不能与其它技能来源重叠: ${projectOverlap.path}`,
+        { path: target },
+      );
+    }
+  }
+  return { ok: true, path: resolve(target) };
 }
 
 /**
@@ -1145,11 +1297,45 @@ async function validateSourceRootPath(
 export async function setRootPath(
   key: unknown,
   value: unknown,
+  options?: { projectRoot?: string },
 ): Promise<
   | { ok: true; root: { key: string; path: string; defaultPath?: string } }
   | OperationError
 > {
   const rootKey = typeof key === "string" ? key.trim() : "";
+  if (rootKey && isProjectCustomSourceKey(rootKey)) {
+    const scoped = await resolveProjectRootOption(options?.projectRoot);
+    if (scoped && "ok" in scoped && scoped.ok === false) return scoped;
+    if (!scoped) {
+      return rootPathError(
+        "error.customSource.unknown",
+        `未登记的自定义来源: ${rootKey}`,
+        { root: rootKey },
+      );
+    }
+    const existing = loadRootPathConfig().projectCustomSources.find(
+      (item) => item.id === rootKey && pathIdentity(item.projectRoot) === pathIdentity(scoped.projectRoot),
+    );
+    if (!existing) {
+      return rootPathError(
+        "error.customSource.unknown",
+        `未登记的自定义来源: ${rootKey}`,
+        { root: rootKey },
+      );
+    }
+    if (
+      value === null ||
+      value === undefined ||
+      (typeof value === "string" && value.trim() === "")
+    ) {
+      const removed = await removeCustomSource(rootKey, { projectRoot: scoped.projectRoot });
+      if (removed.ok === false) return removed;
+      return { ok: true, root: { key: rootKey, path: existing.path } };
+    }
+    const updated = await updateCustomSource(rootKey, { path: value }, { projectRoot: scoped.projectRoot });
+    if (updated.ok === false) return updated;
+    return { ok: true, root: { key: rootKey, path: updated.source.path } };
+  }
   const current = userRoots().find((root) => root.key === rootKey);
   // 自定义来源的目录存在 customSources 段：恢复默认等价于移除登记，避免留下空目录来源。
   if (rootKey && isCustomSourceKey(rootKey)) {
@@ -1209,8 +1395,8 @@ export async function setRootPath(
 
 // ── 自定义来源登记 ──────────────────────────────────────────────────────────
 
-function nextCustomSourceId(label: string, taken: Set<string>) {
-  const base = CUSTOM_SOURCE_PREFIX + customSourceSlug(label);
+function nextCustomSourceId(label: string, taken: Set<string>, prefix = CUSTOM_SOURCE_PREFIX) {
+  const base = prefix + customSourceSlug(label);
   if (!taken.has(base)) return base;
   for (let index = 2; index <= MAX_CUSTOM_SOURCES + 1; index++) {
     const candidate = `${base}-${index}`;
@@ -1219,15 +1405,105 @@ function nextCustomSourceId(label: string, taken: Set<string>) {
   return "";
 }
 
+async function cleanupRemovedSourceState(id: string) {
+  // 同步清理 state.json 原文档中该自定义来源的策略、分类与自定义备注，避免留下孤立数据
+  // 注意：不能用 readManagerState()，因为 normalize 会在解析前就先过滤掉非活跃来源导致 dirty 永远为 false
+  try {
+    const raw = await fs.readFile(managerStatePath(), "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      let dirty = false;
+      for (const field of ["sources", "disabledSkills", "enabledSkills", "customNotes", "categories", "categoryMembers", "categoryOrder"] as const) {
+        if (parsed[field] && typeof parsed[field] === "object" && parsed[field][id] !== undefined) {
+          delete parsed[field][id];
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        await writeFileAtomically(managerStatePath(), `${JSON.stringify(parsed, null, 2)}\n`);
+      }
+    }
+  } catch {
+    // 容错处理：不阻断来源移除主操作
+  }
+}
+
 /**
  * 登记一个或多个自定义来源（单目录或扫描结果）。
  * 目录必须已存在且不与现有来源重叠；重复目录是幂等的，不会加出第二份。
  */
-export async function addCustomSources(input: unknown) {
+export async function addCustomSources(input: unknown, options?: { projectRoot?: string }) {
+  const scoped = await resolveProjectRootOption(options?.projectRoot);
+  if (scoped && "ok" in scoped && scoped.ok === false) return scoped;
+  const projectRoot = scoped ? scoped.projectRoot : undefined;
   const config = loadRootPathConfig();
   const list = Array.isArray(input) ? input : [input];
   if (!list.length)
     return rootPathError("error.customSource.empty", "没有要添加的技能来源", {});
+  if (projectRoot) {
+    const projectKey = pathIdentity(projectRoot);
+    const idPrefix = `${PROJECT_CUSTOM_SOURCE_PREFIX}${projectIdentity(projectRoot)}:`;
+    const otherProjects = config.projectCustomSources.filter((item) => pathIdentity(item.projectRoot) !== projectKey);
+    const scopedExisting = config.projectCustomSources.filter((item) => pathIdentity(item.projectRoot) === projectKey);
+    const taken = new Set(scopedExisting.map((item) => item.id));
+    const next = [...scopedExisting];
+    const added: ProjectCustomSourceConfig[] = [];
+    for (const entry of list) {
+      if (next.length >= MAX_CUSTOM_SOURCES)
+        return rootPathError(
+          "error.customSource.limit",
+          `自定义来源数量已达上限 ${MAX_CUSTOM_SOURCES} 个`,
+          { limit: MAX_CUSTOM_SOURCES },
+        );
+      const record = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
+      const requested = record && typeof record.path === "string" ? record.path.trim() : "";
+      const candidateInput = requested ? (isAbsolute(requested) ? requested : resolve(projectRoot, requested)) : "";
+      if (
+        candidateInput &&
+        next.some((item) => pathIdentity(item.path) === pathIdentity(candidateInput))
+      )
+        continue;
+      const checked = await validateSourceRootPath(requested, { projectRoot });
+      if (checked.ok === false) return checked;
+      if (next.some((item) => pathIdentity(item.path) === pathIdentity(checked.path)))
+        continue;
+      const dirName = basename(checked.path);
+      const parentDir = dirname(checked.path);
+      const fallbackLabel =
+        dirName.toLowerCase() === "skills" &&
+        parentDir !== checked.path &&
+        pathIdentity(parentDir) !== projectKey
+          ? basename(parentDir) || dirName
+          : dirName;
+      const label = (record && normalizeCustomLabel(record.label)) || fallbackLabel;
+      if (!label)
+        return rootPathError(
+          "error.customSource.label",
+          `自定义来源必须有显示名: ${checked.path}`,
+          { path: checked.path },
+        );
+      const id = nextCustomSourceId(label, taken, idPrefix);
+      if (!id)
+        return rootPathError(
+          "error.customSource.limit",
+          `自定义来源数量已达上限 ${MAX_CUSTOM_SOURCES} 个`,
+          { limit: MAX_CUSTOM_SOURCES },
+        );
+      taken.add(id);
+      const group = record ? normalizeCustomLabel(record.group) : "";
+      const source: ProjectCustomSourceConfig = {
+        id,
+        projectRoot,
+        label,
+        path: checked.path,
+        ...(group ? { group } : {}),
+      };
+      next.push(source);
+      added.push(source);
+    }
+    if (added.length) await writeRootPathConfig(config, { projectCustomSources: [...otherProjects, ...next] });
+    return { ok: true as const, added };
+  }
   const taken = new Set(userRoots().map((root) => root.key));
   const next = [...config.customSources];
   const added: CustomSourceConfig[] = [];
@@ -1281,9 +1557,49 @@ export async function addCustomSources(input: unknown) {
 }
 
 /** 改写自定义来源的显示名或目录；只动登记信息，不碰任何文件。 */
-export async function updateCustomSource(key: unknown, patch: unknown) {
+export async function updateCustomSource(key: unknown, patch: unknown, options?: { projectRoot?: string }) {
   const id = typeof key === "string" ? key.trim() : "";
+  const scoped = await resolveProjectRootOption(options?.projectRoot);
+  if (scoped && "ok" in scoped && scoped.ok === false) return scoped;
   const config = loadRootPathConfig();
+  if (scoped || isProjectCustomSourceKey(id)) {
+    const projectRoot = scoped?.projectRoot;
+    const index = projectRoot
+      ? config.projectCustomSources.findIndex(
+          (item) => item.id === id && pathIdentity(item.projectRoot) === pathIdentity(projectRoot),
+        )
+      : -1;
+    if (!projectRoot || !PROJECT_CUSTOM_SOURCE_ID_RE.test(id) || index < 0)
+      return rootPathError(
+        "error.customSource.unknown",
+        `未登记的自定义来源: ${id || "(空)"}`,
+        { root: id },
+      );
+    const record = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
+    const current = config.projectCustomSources[index];
+    const label = record.label === undefined ? current.label : normalizeCustomLabel(record.label);
+    if (!label)
+      return rootPathError(
+        "error.customSource.label",
+        `自定义来源必须有显示名: ${String(record.label)}`,
+        { path: String(record.label) },
+      );
+    let path = current.path;
+    if (record.path !== undefined) {
+      const requested = typeof record.path === "string" ? record.path.trim() : "";
+      const checked = await validateSourceRootPath(requested, { excludeKey: id, projectRoot });
+      if (checked.ok === false) return checked;
+      path = checked.path;
+    }
+    const group =
+      record.group === undefined ? current.group : normalizeCustomLabel(record.group) || undefined;
+    const source: ProjectCustomSourceConfig = { id, projectRoot: current.projectRoot, label, path, ...(group ? { group } : {}) };
+    const next = config.projectCustomSources.map((item, position) =>
+      position === index ? source : item,
+    );
+    await writeRootPathConfig(config, { projectCustomSources: next });
+    return { ok: true as const, source };
+  }
   const index = config.customSources.findIndex((item) => item.id === id);
   if (!CUSTOM_SOURCE_ID_RE.test(id) || index < 0)
     return rootPathError(
@@ -1318,9 +1634,31 @@ export async function updateCustomSource(key: unknown, patch: unknown) {
 }
 
 /** 移除登记；技能文件保持原样，面板只是不再扫描这个目录。 */
-export async function removeCustomSource(key: unknown) {
+export async function removeCustomSource(key: unknown, options?: { projectRoot?: string }) {
   const id = typeof key === "string" ? key.trim() : "";
+  const scoped = await resolveProjectRootOption(options?.projectRoot);
+  if (scoped && "ok" in scoped && scoped.ok === false) return scoped;
   const config = loadRootPathConfig();
+  if (scoped || isProjectCustomSourceKey(id)) {
+    const projectRoot = scoped?.projectRoot;
+    if (
+      !projectRoot ||
+      !PROJECT_CUSTOM_SOURCE_ID_RE.test(id) ||
+      !config.projectCustomSources.some(
+        (item) => item.id === id && pathIdentity(item.projectRoot) === pathIdentity(projectRoot),
+      )
+    )
+      return rootPathError(
+        "error.customSource.unknown",
+        `未登记的自定义来源: ${id || "(空)"}`,
+        { root: id },
+      );
+    await writeRootPathConfig(config, {
+      projectCustomSources: config.projectCustomSources.filter((item) => item.id !== id),
+    });
+    await cleanupRemovedSourceState(id);
+    return { ok: true as const, removed: id };
+  }
   if (!config.customSources.some((item) => item.id === id))
     return rootPathError(
       "error.customSource.unknown",
@@ -1330,26 +1668,7 @@ export async function removeCustomSource(key: unknown) {
   await writeRootPathConfig(config, {
     customSources: config.customSources.filter((item) => item.id !== id),
   });
-  // 同步清理 state.json 原文档中该自定义来源的分类与自定义备注，避免留下孤立数据
-  // 注意：不能用 readManagerState()，因为 normalize 会在解析前就先过滤掉非活跃来源导致 dirty 永远为 false
-  try {
-    const raw = await fs.readFile(managerStatePath(), "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      let dirty = false;
-      for (const field of ["customNotes", "categories", "categoryMembers", "categoryOrder"] as const) {
-        if (parsed[field] && typeof parsed[field] === "object" && parsed[field][id]) {
-          delete parsed[field][id];
-          dirty = true;
-        }
-      }
-      if (dirty) {
-        await writeFileAtomically(managerStatePath(), `${JSON.stringify(parsed, null, 2)}\n`);
-      }
-    }
-  } catch {
-    // 容错处理：不阻断来源移除主操作
-  }
+  await cleanupRemovedSourceState(id);
   return { ok: true as const, removed: id };
 }
 
@@ -1357,7 +1676,7 @@ export async function removeCustomSource(key: unknown) {
  * 在一个总目录下找「技能汇总目录」，只向下探索 MAX_SOURCE_SCAN_DEPTH 层。
  * 返回的候选只描述现状，登记动作仍由用户确认后调用 addCustomSources。
  */
-async function collectSkillDirectories(root: string) {
+async function collectSkillDirectories(root: string, options: { includeDotDirs?: boolean } = {}) {
   const found: { path: string; depth: number; segments: string[] }[] = [];
   async function walk(directory: string, depth: number, segments: string[]) {
     if (found.length >= MAX_SOURCE_SCAN_CANDIDATES) return;
@@ -1374,8 +1693,13 @@ async function collectSkillDirectories(root: string) {
     for (const entry of entries) {
       if (found.length >= MAX_SOURCE_SCAN_CANDIDATES) return;
       if (!entry.isDirectory()) continue;
-      // 跳过隐藏目录、依赖目录与 skills 自身，避免把普通资源目录当成来源。
-      if (entry.name.startsWith(".") || entry.name === "skills" || entry.name === "node_modules")
+      // 跳过 Git 元数据、依赖目录与 skills 自身；全局模式额外跳过隐藏目录，工作区模式放行 .xxxx 定制目录。
+      if (
+        entry.name === ".git" ||
+        entry.name === "skills" ||
+        entry.name === "node_modules" ||
+        (!options.includeDotDirs && entry.name.startsWith("."))
+      )
         continue;
       await walk(join(directory, entry.name), depth + 1, segments.concat(entry.name));
     }
@@ -1385,13 +1709,22 @@ async function collectSkillDirectories(root: string) {
 }
 
 /** 扫描候选来源：显示名默认取目录名，总目录名作为分组，界面上就能看到产品名而不是「非标」。 */
-export async function scanCustomSourceCandidates(inputPath: unknown) {
-  const requested = typeof inputPath === "string" ? inputPath.trim() : "";
-  if (!requested || !isAbsolute(requested))
+export async function scanCustomSourceCandidates(inputPath: unknown, options?: { projectRoot?: string }) {
+  const scoped = await resolveProjectRootOption(options?.projectRoot);
+  if (scoped && "ok" in scoped && scoped.ok === false) return scoped;
+  const projectRoot = scoped ? scoped.projectRoot : undefined;
+  const requestedRaw = typeof inputPath === "string" ? inputPath.trim() : "";
+  if (!requestedRaw) {
+    return projectRoot
+      ? rootPathError("error.rootPath.invalid", `技能目录无效: ${requestedRaw}`, { path: requestedRaw })
+      : rootPathError("error.rootPath.absolute", `技能目录必须是绝对路径: ${requestedRaw || "(空)"}`, { path: requestedRaw });
+  }
+  const requested = projectRoot && !isAbsolute(requestedRaw) ? resolve(projectRoot, requestedRaw) : requestedRaw;
+  if (!isAbsolute(requested))
     return rootPathError(
       "error.rootPath.absolute",
-      `技能目录必须是绝对路径: ${requested || "(空)"}`,
-      { path: requested },
+      `技能目录必须是绝对路径: ${requestedRaw || "(空)"}`,
+      { path: requestedRaw },
     );
   if (requested.length > MAX_ROOT_PATH_LENGTH)
     return rootPathError(
@@ -1417,19 +1750,38 @@ export async function scanCustomSourceCandidates(inputPath: unknown) {
     );
   const root = resolve(requested);
   const product = basename(root) || root;
-  const registered = new Set(userRoots().map((item) => pathIdentity(item.path)));
+  const registered = projectRoot
+    ? new Set(
+        loadRootPathConfig().projectCustomSources
+          .filter((item) => pathIdentity(item.projectRoot) === pathIdentity(projectRoot))
+          .map((item) => pathIdentity(item.path)),
+      )
+    : new Set(userRoots().map((item) => pathIdentity(item.path)));
+  const managerHome = await comparisonPath(managerHomePath());
   const candidates = [];
-  for (const item of await collectSkillDirectories(root)) {
+  for (const item of await collectSkillDirectories(root, { includeDotDirs: Boolean(projectRoot) })) {
     const skills = await discoverReadonlyEntries(item.path);
+    const isRegistered = registered.has(pathIdentity(item.path));
+    const candidateComp = await comparisonPath(item.path);
+    const reserved = isSameOrDescendant(managerHome, candidateComp) || isSameOrDescendant(candidateComp, managerHome);
+    const projectConflict = projectRoot && !isRegistered
+      ? Boolean(await overlapsProjectSkillRoot(item.path, projectRoot))
+      : false;
+    const label =
+      projectRoot && pathIdentity(root) === pathIdentity(projectRoot) && item.segments.length > 0
+        ? item.segments.join(" / ")
+        : item.depth === 0
+          ? product
+          : [product].concat(item.segments).join(" / ");
     candidates.push({
       path: item.path,
-      label: item.depth === 0 ? product : [product].concat(item.segments).join(" / "),
+      label,
       group: product,
       depth: item.depth,
       skillCount: skills.entries.length,
       // 与已有来源重叠的候选仍然列出来，但界面要禁止登记，否则会绕过停用策略。
-      conflict: await overlapsUserSkillRoot(item.path),
-      registered: registered.has(pathIdentity(item.path)),
+      conflict: reserved || (await overlapsUserSkillRoot(item.path)) || projectConflict,
+      registered: isRegistered,
     });
   }
   return { ok: true as const, root, candidates };
@@ -2423,7 +2775,7 @@ function validPolicyLists(value: unknown, allowMissing = false) {
   for (const [key, list] of Object.entries(value)) {
     if (
       !userRoots().some((root) => root.key === key) &&
-      !PROJECT_ROOT_KEY_RE.test(key) &&
+      !isProjectRootKey(key) &&
       !isCustomPresetPolicyKey(key)
     )
       continue;
@@ -2466,7 +2818,7 @@ function validManagerStateDocument(value: ManagerState) {
   }
   // 项目来源与自定义预设来源键允许缺省（默认开启），但显式值必须与全局来源一样严格校验。
   for (const [key, flag] of Object.entries(value.sources)) {
-    if ((PROJECT_ROOT_KEY_RE.test(key) || isCustomPresetPolicyKey(key)) && typeof flag !== "boolean") return false;
+    if ((isProjectRootKey(key) || isCustomPresetPolicyKey(key)) && typeof flag !== "boolean") return false;
   }
   const enabledSkills = value.enabledSkills || {};
   for (const key of new Set([
@@ -2558,7 +2910,7 @@ function normalizeManagerState(value: ManagerState) {
   }
   if (value.sources && typeof value.sources === "object" && !Array.isArray(value.sources)) {
     for (const [key, flag] of Object.entries(value.sources)) {
-      if (((PROJECT_ROOT_KEY_RE.test(key) && !key.startsWith("project-dsh:")) || isCustomPresetPolicyKey(key)) && typeof flag === "boolean")
+      if (((isProjectRootKey(key) && !key.startsWith("project-dsh:")) || isCustomPresetPolicyKey(key)) && typeof flag === "boolean")
         normalized.sources[key] = flag;
     }
   }
@@ -2566,7 +2918,7 @@ function normalizeManagerState(value: ManagerState) {
     const source = value[field];
     if (source && typeof source === "object" && !Array.isArray(source)) {
       for (const [key, list] of Object.entries(source)) {
-        if ((!PROJECT_ROOT_KEY_RE.test(key) && !isCustomPresetPolicyKey(key)) || !Array.isArray(list)) continue;
+        if ((!isProjectRootKey(key) && !isCustomPresetPolicyKey(key)) || !Array.isArray(list)) continue;
         normalized[field][key] = [
           ...new Set(list.filter(validStateSkillName)),
         ].sort();
@@ -2602,7 +2954,7 @@ function normalizeCustomNotes(value: ManagerState["customNotes"] | undefined) {
 }
 
 function categoryRootKey(key: string) {
-  if (rootByKey(key) || PROJECT_ROOT_KEY_RE.test(key) || isValidPresetKeySyntax(key)) return key;
+  if (rootByKey(key) || isProjectRootKey(key) || isValidPresetKeySyntax(key)) return key;
   return null;
 }
 
@@ -2785,7 +3137,7 @@ export async function setSidebarEntry(enabled: boolean): Promise<boolean> {
 
 export async function setSourceEnabled(key: string, enabled: boolean, log?: Log, options: ScopeOptions = {}) {
   let root = rootByKey(key);
-  if (!root && PROJECT_ROOT_KEY_RE.test(key) && !key.startsWith("project-dsh:"))
+  if (!root && isProjectRootKey(key) && !key.startsWith("project-dsh:"))
     root = (await projectRoots(options.projectCwds)).find((item) => item.key === key);
   if (!root && options.presetRoots)
     root = options.presetRoots.find((item) => item.key === key);
@@ -2815,22 +3167,34 @@ async function checkedPolicyRootDefinition(root: RootInput): Promise<SkillRoot |
       ? canonical
       : null;
   }
-  const source = projectSourceDefinition(definition.kind);
-  const validProjectRoot =
-    source &&
-    PROJECT_ROOT_KEY_RE.test(definition.key) &&
+  const customProjectRoot =
+    definition.kind === "project-custom" &&
+    PROJECT_CUSTOM_SOURCE_ID_RE.test(definition.key) &&
     typeof definition.projectRoot === "string" &&
     isAbsolute(definition.projectRoot!) &&
-    definition.key ===
-      `${definition.kind}:${projectIdentity(definition.projectRoot!)}` &&
-    resolve(definition.path) ===
-      resolve(
-        join(
-          definition.projectRoot!,
-          source.directory,
-          "skills",
-        ),
-      );
+    loadRootPathConfig().projectCustomSources.some(
+      (item) =>
+        item.id === definition.key &&
+        pathIdentity(item.projectRoot) === pathIdentity(definition.projectRoot!) &&
+        resolve(item.path) === resolve(definition.path),
+    );
+  const source = projectSourceDefinition(definition.kind);
+  const validProjectRoot =
+    customProjectRoot ||
+    (source &&
+      PROJECT_ROOT_KEY_RE.test(definition.key) &&
+      typeof definition.projectRoot === "string" &&
+      isAbsolute(definition.projectRoot!) &&
+      definition.key ===
+        `${definition.kind}:${projectIdentity(definition.projectRoot!)}` &&
+      resolve(definition.path) ===
+        resolve(
+          join(
+            definition.projectRoot!,
+            source.directory,
+            "skills",
+          ),
+        ));
   if (!validProjectRoot) return null;
   if (!(await projectSourceSafe(definition))) {
     return {
@@ -2988,7 +3352,7 @@ async function resolvedCategoryRoot(key: string, options: ScopeOptions = {}) {
   if (user) return user;
   const preset = options.presetRoots?.find((item) => item.key === rootKey);
   if (preset) return preset;
-  if (!PROJECT_ROOT_KEY_RE.test(rootKey)) return null;
+  if (!isProjectRootKey(rootKey)) return null;
   return (await projectRoots(options.projectCwds)).find((item) => item.key === rootKey) || null;
 }
 
@@ -4620,7 +4984,7 @@ export async function getProviderSkill(candidate: ProviderCandidate, options: Sc
   let root = rootByKey(locator.rootKey);
   if (
     !root &&
-    PROJECT_ROOT_KEY_RE.test(locator.rootKey) &&
+    isProjectRootKey(locator.rootKey) &&
     typeof options.cwd === "string"
   ) {
     root = (await projectRoots([options.cwd])).find(
@@ -4837,8 +5201,8 @@ export async function state(options: ScopeOptions = {}) {
         : (root.kind === "preset" ? presetScans.get(root.key) : userScans.get(root.key))!;
     if (!scanResult) continue;
     const { exists, entries, truncated } = scanResult;
-    // 即使项目 .dsh/skills 尚不存在，也要把可写根返回给创建表单；只读项目根仍按实际存在性展示。
-    if (root.scope === "project" && !exists && root.kind !== "project-dsh")
+    // 即使项目 .dsh/skills 尚不存在，也要把可写根返回给创建表单；自定义目录不存在也要保留以便改回或移除；只读内置项目根按实际存在性展示。
+    if (root.scope === "project" && !exists && root.kind !== "project-dsh" && !root.custom)
       continue;
     if (truncated)
       result.warnings.push({

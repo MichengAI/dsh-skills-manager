@@ -573,14 +573,15 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     if (body.workspace === undefined) return null;
     return resolveWorkspaceTarget(body.workspace, registeredWorkspacePaths(ctx));
   };
-  const workspaceScope = async (body: RequestBody): Promise<{ projectCwds: string[] } | OperationError | null> => {
+  const workspaceScope = async (body: RequestBody): Promise<{ projectCwds: string[]; projectRoot: string } | OperationError | null> => {
     const target = await workspaceTarget(body);
     if (!target) return null;
     if ("ok" in target && target.ok === false) return target;
-    return { projectCwds: (target as { root: SkillRoot }).root.workspaceCwds ?? [] };
+    const root = (target as { root: SkillRoot }).root;
+    return { projectCwds: root.workspaceCwds ?? [], projectRoot: root.projectRoot! };
   };
-  const scopedOptions = (scope: { projectCwds: string[] } | null, sessionId?: string | null, presetRoots?: SkillRoot[]) => ({
-    ...(scope ?? projectOptions(sessionId)),
+  const scopedOptions = (scope: { projectCwds: string[]; projectRoot?: string } | null, sessionId?: string | null, presetRoots?: SkillRoot[]) => ({
+    ...(scope ? { projectCwds: scope.projectCwds } : projectOptions(sessionId)),
     ...(presetRoots ? { presetRoots } : {}),
   });
   const requestRoot = async (key: string, cwds?: string[], sessionId?: string | null) => {
@@ -617,7 +618,7 @@ function apply(ctx: HostContext, config?: PluginConfig) {
 
   const handlePost = async (
     req: Request,
-    action: (body: RequestBody, scope: { projectCwds: string[] } | null, req: Request) => Promise<unknown>,
+    action: (body: RequestBody, scope: { projectCwds: string[]; projectRoot: string } | null, req: Request) => Promise<unknown>,
     options?: { maxBytes?: number; afterSuccess?: (body: RequestBody) => void; isRepo?: boolean; queued?: boolean }
   ) => {
     const mutationError = validateMutationRequest(req);
@@ -641,7 +642,7 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     const execute = async () => {
       const scope = await workspaceScope(body);
       if (scope && "ok" in scope && scope.ok === false) return scope;
-      return action(body, scope as { projectCwds: string[] } | null, req);
+      return action(body, scope as { projectCwds: string[]; projectRoot: string } | null, req);
     };
     const afterSuccess = options?.afterSuccess ? () => options.afterSuccess!(body) : undefined;
     return runFetch(() => (options?.queued !== false ? enqueueMutation(execute) : execute()), afterSuccess);
@@ -877,27 +878,27 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     {
       path: `${API_PREFIX}/root-path`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, (b) => setRootPath(String(b.key || ""), b.path === undefined ? null : b.path), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, (b, scope) => setRootPath(String(b.key || ""), b.path === undefined ? null : b.path, scope ? { projectRoot: scope.projectRoot } : undefined), { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/custom-source-add`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, (b) => addCustomSources(Array.isArray(b.sources) ? b.sources : b), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, (b, scope) => addCustomSources(Array.isArray(b.sources) ? b.sources : b, scope ? { projectRoot: scope.projectRoot } : undefined), { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/custom-source-update`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, (b) => updateCustomSource(String(b.id || ""), b), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, (b, scope) => updateCustomSource(String(b.id || ""), b, scope ? { projectRoot: scope.projectRoot } : undefined), { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/custom-source-remove`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, (b) => removeCustomSource(String(b.id || "")), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, (b, scope) => removeCustomSource(String(b.id || ""), scope ? { projectRoot: scope.projectRoot } : undefined), { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/custom-source-scan`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, (b) => scanCustomSourceCandidates(b.path)),
+      fetch: (req) => handlePost(req, (b, scope) => scanCustomSourceCandidates(b.path, scope ? { projectRoot: scope.projectRoot } : undefined)),
     },
     {
       path: `${API_PREFIX}/category-create`,
