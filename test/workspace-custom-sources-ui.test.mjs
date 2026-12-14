@@ -21,6 +21,10 @@ const react = {
 };
 
 const skill = (name) => ({ name, description: "DESC_" + name, enabled: true, loadable: true });
+const clientSource = await readFile(new URL("../src/client.ts", import.meta.url), "utf8");
+assert.match(clientSource, /\.dssm-custom-candidate-text\{[^}]*min-width:0;flex:1/, "候选/孤儿项文本列需 flex:1 收缩截断长路径");
+assert.match(clientSource, /\.dssm-custom-candidate-state\{[^}]*white-space:nowrap;flex:none/, "候选状态标签不折行也不被长路径挤压");
+assert.match(clientSource, /\.dssm-custom-candidate button\{flex:none;white-space:nowrap\}/, "候选与孤儿移除按钮不折行也不被长路径挤压");
 let workspaces = [
   { name: "alpha", path: "D:/work/alpha", projectRoot: "D:/work/alpha", registeredPaths: ["D:/work/alpha/packages/web"], available: true, skillCount: 1 },
   { name: "beta", path: "D:/work/beta", projectRoot: "D:/work/beta", registeredPaths: ["D:/work/beta"], available: true, skillCount: 0 },
