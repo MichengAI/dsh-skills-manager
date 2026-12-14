@@ -307,6 +307,8 @@ export interface ScopeOptions {
     signal?: AbortSignal;
     /** 宿主各 Agent 预设模式（内置创造模式与自定义模式）专属的技能根目录。 */
     presetRoots?: SkillRoot[];
+    /** 宿主当前已登记的工作区路径，用于识别已失效/已移除工作区的孤儿自定义来源。 */
+    registeredWorkspaces?: string[];
 }
 export interface RenameOptions {
     rename?: (source: string, destination: string) => Promise<void>;

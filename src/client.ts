@@ -134,7 +134,11 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         "error.rootPath.reserved": "技能目录不能与技能管理器的状态目录重叠：{path}",
         "warning.rootPath.invalid": "技能目录配置项无效，已忽略：{path}",
         "warning.rootPath.corrupt": "技能目录配置不可读，已使用默认目录：{path}", "warning.rootPath.missing": "自定义技能目录不存在：{path}",
+        "warning.customSource.orphan": "检测到 {count} 个已失效或已移除工作区的自定义来源，可在「来源目录…」中清理。",
         "customSource.title": "自定义来源", "customSource.add": "添加来源",
+        "customSource.orphanTitle": "已失效工作区的自定义来源",
+        "customSource.orphanDesc": "这些工作区当前未登记或已失效，可在此清理其自定义来源记录（不会删除磁盘文件）。",
+        "customSource.orphanMeta": "{projectRoot} · {path}",
         "customSource.desc": "登记清单外的 Agent 技能目录：只读取，不移动也不改动第三方文件。也可以填产品总目录点「扫描子目录」，自动找出各子目录下的 skills。",
         "customSource.workspaceDesc": "为当前工作区登记只读技能目录（支持相对路径如 .my-agent/skills 或完整路径），也可填 . 点「扫描子目录」自动发现。",
         "customSource.path": "技能目录（含 SKILL.md 的上一级）", "customSource.path.placeholder": "例如 D:\\tools\\my-agent\\skills",
@@ -164,7 +168,11 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         "error.rootPath.reserved": "The skills folder must not overlap the manager's state folder: {path}",
         "warning.rootPath.invalid": "Ignored an invalid skills folder setting: {path}",
         "warning.rootPath.corrupt": "The skills folder settings could not be read; defaults are in use: {path}", "warning.rootPath.missing": "The custom skills folder does not exist: {path}",
+        "warning.customSource.orphan": "Found {count} custom sources for missing or removed workspaces; clean them up in Source folders….",
         "customSource.title": "Custom sources", "customSource.add": "Add source",
+        "customSource.orphanTitle": "Custom sources from unavailable workspaces",
+        "customSource.orphanDesc": "These workspaces are no longer registered or available. You can remove their stale registrations here without deleting files on disk.",
+        "customSource.orphanMeta": "{projectRoot} · {path}",
         "customSource.desc": "Register skill folders for agents that are not in the built-in list. Read-only: nothing is moved or modified. You can also point at a product folder and scan for the skills folders inside it.",
         "customSource.workspaceDesc": "Register read-only skill folders for this workspace (supports relative paths like .my-agent/skills or a full path). You can also enter . and click Scan subfolders.",
         "customSource.path": "Skills folder (the parent of SKILL.md files)", "customSource.path.placeholder": "e.g. D:\\tools\\my-agent\\skills",
@@ -677,6 +685,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var workspaceListRequest = react.useRef(0);
       var wls = react.useState<{ loading: boolean; error: string | null }>({ loading: false, error: null }), workspaceList = wls[0], setWorkspaceList = wls[1];
       var wds = react.useState<Record<string, { loading: boolean; error: string | null; roots: RootView[]; warnings?: Diagnostic[] }>>({}), workspaceDetails = wds[0], setWorkspaceDetails = wds[1];
+      var latestWorkspaceDetailRef = react.useRef<Record<string, { roots?: RootView[]; warnings?: Diagnostic[] } | null>>({});
       var us = react.useState<UploadSelection | null>(null), upload = us[0], setUpload = us[1];
       var rps = react.useState(""), rootPathValue = rps[0], setRootPathValue = rps[1];
       var rpk = react.useState(false), rootPathPicking = rpk[0], setRootPathPicking = rpk[1];
@@ -810,12 +819,12 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         post("/custom-source-remove", modalWorkspace ? { id: root, workspace: modalWorkspace } : { id: root }, "customSource.removed")
           .then(function () {
             if (modalWorkspace) {
-              return loadWorkspaceDetail(modalWorkspace).then(function (freshDetail) {
-                var remaining = (freshDetail && Array.isArray(freshDetail.roots) ? freshDetail.roots : [])
-                  .filter(function (r: RootView) { return r.custom === true && r.key !== root; });
-                if (remaining[0]) openRootPath(remaining[0], modalWorkspace);
-                else setModal(null);
-              });
+              var freshDetail = latestWorkspaceDetailRef.current[modalWorkspace];
+              var remaining = (freshDetail && Array.isArray(freshDetail.roots) ? freshDetail.roots : [])
+                .filter(function (r: RootView) { return r.custom === true && r.key !== root; });
+              if (remaining[0]) openRootPath(remaining[0], modalWorkspace);
+              else setModal(null);
+              return;
             }
             return sessionApi("/state").then(function (freshData) {
               setSnapshot({ loading: false, error: null, data: freshData });
@@ -841,8 +850,15 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
           })
           .catch(function (error) { setRootPathError(translateError(t, error)); });
       }
+      function removeOrphanCustomSource(id: string) {
+        if (busy) return;
+        setRootPathError(null);
+        post("/custom-source-remove", { id: id }, "customSource.removed")
+          .catch(function (error) { setRootPathError(translateError(t, error)); });
+      }
       function updateForm(key: string, value: string) { setForm(Object.assign({}, form, { [key]: value })); }
-      var data = snapshot.data || { roots: [], writeDestinations: [], projects: [], trash: [], warnings: [] }, allRoots = data.roots || [];
+      var data = snapshot.data || { roots: [], writeDestinations: [], projects: [], orphanedProjectCustomSources: [], trash: [], warnings: [] }, allRoots = data.roots || [];
+      var orphanedProjectCustomSources = Array.isArray(data.orphanedProjectCustomSources) ? data.orphanedProjectCustomSources : [];
       var presetDestinations = allRoots
         .filter(function (r: RootView) { return r.kind === "preset" && r.mutable === true; })
         .map(function (r: RootView) {
@@ -858,24 +874,27 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       function openNativePicker(ref: React.RefObject<HTMLInputElement>) { if (busy || pickerOpenRef.current || !ref.current) return; pickerOpenRef.current = true; ref.current.value = ""; function release() { setTimeout(function () { pickerOpenRef.current = false; }, 0); } window.addEventListener("focus", release, { once: true }); ref.current.click(); setTimeout(function () { pickerOpenRef.current = false; }, 30000); }
       function submitImport() { if (!upload || !destinationReady(importDestination, workspaceRows, userDestinations, presetDestinations)) return; buildUploadPayload(upload).then(function (payload) { return post("/upload", Object.assign({}, payload, destinationPayload(importDestination)), null); }).then(function (data) { var summary = summarizeImportResult(t, data); setResult({ ok: summary.ok, warning: summary.warning, text: summary.text }); if (summary.imported) { setModal(null); setUpload(null); } }).catch(function () {}); }
       var overridableRoots = allRoots.filter(function (r) { return !r.mutable && r.scope !== "project" && r.kind !== "preset" && r.scope !== "preset"; });
+      function openCustomSourceOnlyModal(workspacePath?: string) {
+        setRootPathValue("");
+        setRootPathPicking(false);
+        setRootPathError(null);
+        setCustomSourcePath("");
+        setCustomSourceLabel("");
+        setModal({ type: "root-path", root: "", label: "", path: "", ...(workspacePath ? { workspace: workspacePath } : {}) });
+        openCustomSourceForm();
+      }
       function openRootPathPicker() {
         if (scope === "project") {
           if (!selectedWorkspace) return;
           var wsCustomRoots = (selectedDetail?.roots || []).filter(function (r) { return r.custom === true; });
-          if (wsCustomRoots.length) {
-            openRootPath(wsCustomRoots[0], selectedWorkspace);
-          } else {
-            setRootPathValue("");
-            setRootPathPicking(false);
-            setRootPathError(null);
-            setCustomSourcePath("");
-            setCustomSourceLabel("");
-            setModal({ type: "root-path", root: "", label: "", path: "", workspace: selectedWorkspace });
-            openCustomSourceForm();
-          }
+          if (wsCustomRoots.length) openRootPath(wsCustomRoots[0], selectedWorkspace);
+          else openCustomSourceOnlyModal(selectedWorkspace);
           return;
         }
-        if (!overridableRoots.length) return;
+        if (!overridableRoots.length) {
+          openCustomSourceOnlyModal();
+          return;
+        }
         var target = (activeSource && overridableRoots.find(function (r) { return r.key === activeSource; })) || overridableRoots[0];
         openRootPath(target);
       }
@@ -938,10 +957,23 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         workspaceRequests.current[path] = request;
         var current = function () { return epoch === workspaceEpoch.current && request === workspaceRequests.current[path]; };
         setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: true, error: null, roots: previous[path] ? previous[path].roots : [], warnings: previous[path] ? previous[path].warnings : [] } }); });
-        return callApi("/workspace-skills", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify({ workspace: path }) }).then(function (detail) { if (current()) setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: null, roots: detail.roots || [], warnings: detail.warnings || [] } }); }); return detail; }).catch(function (error) { if (current()) setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: translateError(t, error), roots: [], warnings: [] } }); }); return null; });
+        return callApi("/workspace-skills", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify({ workspace: path }) }).then(function (detail) {
+          if (current()) {
+            latestWorkspaceDetailRef.current[path] = detail;
+            setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: null, roots: detail.roots || [], warnings: detail.warnings || [] } }); });
+          }
+          return detail;
+        }).catch(function (error) {
+          if (current()) {
+            latestWorkspaceDetailRef.current[path] = null;
+            setWorkspaceDetails(function (previous) { return Object.assign({}, previous, { [path]: { loading: false, error: translateError(t, error), roots: [], warnings: [] } }); });
+          }
+          return null;
+        });
       }
       function refreshWorkspaceDetails() {
         workspaceEpoch.current++;
+        latestWorkspaceDetailRef.current = {};
         setWorkspaceDetails({});
         return loadWorkspaces(true, true);
       }
@@ -1686,7 +1718,19 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
                   })
                 ) : null
               ) : null
-            )),
+            ),
+            orphanedProjectCustomSources.length ? h("div", { className: "dssm-custom-sources" },
+              h("div", { className: "dssm-custom-source-head" },
+                h("span", { className: "dssm-label" }, t("customSource.orphanTitle"))),
+              h("p", { className: "dssm-help" }, t("customSource.orphanDesc")),
+              orphanedProjectCustomSources.map(function (item) {
+                return h("div", { key: item.id, className: "dssm-custom-candidate" },
+                  h("div", { className: "dssm-custom-candidate-text" },
+                    h("span", { className: "dssm-custom-candidate-name" }, item.label),
+                    h("span", { className: "dssm-custom-candidate-meta" }, t("customSource.orphanMeta", { projectRoot: item.projectRoot, path: item.path }))),
+                  hostButton(t("customSource.remove"), function () { removeOrphanCustomSource(item.id); }, "outline", busy));
+              })
+            ) : null),
           h("div", { className: "dssm-modal-actions" },
             hostButton(t(hasSelectedRoot ? "btn.cancel" : "btn.close"), function () { setModal(null); setRootPathError(null); }, "outline"),
             hasSelectedRoot ? hostButton(t("rootPath.save"), function () { saveRootPath((rootPathValue || "").trim()); }, "primary", busy || !(rootPathValue || "").trim()) : null)));

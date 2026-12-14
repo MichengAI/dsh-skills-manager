@@ -44,6 +44,9 @@ const details = {
   },
 };
 
+let orphanedProjectCustomSources = [
+  { id: "project-custom:eeee5555ffff6666:gone-agent", projectRoot: "D:/work/gone", label: "Gone Agent", path: "D:/work/gone/.gone/skills" },
+];
 const calls = [];
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url, options = {}) => {
@@ -51,7 +54,21 @@ globalThis.fetch = async (url, options = {}) => {
   calls.push({ url: String(url), method: options.method || "GET", body });
   const path = String(url).replace("/api/michengai/dsh-skills-manager", "");
   if (path === "/state") {
-    return { ok: true, json: async () => ({ ok: true, data: { projects: [], trash: [], roots: [{ key: "dsh", mutable: true, path: "C:/u/.dsh/skills", skills: [skill("global-one")] }] } }) };
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        data: {
+          projects: [],
+          trash: [],
+          warnings: orphanedProjectCustomSources.length
+            ? [{ code: "warning.customSource.orphan", params: { count: orphanedProjectCustomSources.length }, error: "检测到已失效工作区的自定义来源" }]
+            : [],
+          orphanedProjectCustomSources: orphanedProjectCustomSources.slice(),
+          roots: [{ key: "dsh", mutable: true, path: "C:/u/.dsh/skills", skills: [skill("global-one")] }],
+        },
+      }),
+    };
   }
   if (path === "/workspaces") {
     return { ok: true, json: async () => ({ ok: true, data: { items: workspaces.slice() } }) };
@@ -100,6 +117,7 @@ globalThis.fetch = async (url, options = {}) => {
   }
   if (path === "/custom-source-remove") {
     details["D:/work/alpha"].roots = details["D:/work/alpha"].roots.filter((r) => r.key !== body.id);
+    orphanedProjectCustomSources = orphanedProjectCustomSources.filter((r) => r.id !== body.id);
     return { ok: true, json: async () => ({ ok: true, data: { ok: true, removed: body.id } }) };
   }
   return { ok: true, json: async () => ({ ok: true, data: { ok: true } }) };
@@ -218,13 +236,16 @@ try {
   const saveReq = calls.filter((c) => c.url.endsWith("/root-path")).at(-1);
   assert.deepEqual(saveReq.body, { key: "project-custom:aaaa1111bbbb2222:my-agent", path: ".other-agent/skills", workspace: "D:/work/alpha/packages/web" }, "保存路径带 workspace");
 
-  // 再次打开并点击移除登记
+  // 再次打开并点击移除登记（验证移除后只多刷一次 /workspace-skills）
   find((node) => String(node.props["aria-label"] || "").startsWith(t("rootPath.edit")), find((node) => node.props["data-source-key"] === "project-custom:aaaa1111bbbb2222:my-agent")).props.onClick();
   render();
   const removeBtn = find((node) => node.children?.includes(t("customSource.remove")));
   assert.ok(removeBtn, "工作区自定义来源编辑弹窗显示移除登记按钮");
+  const wsSkillCallsBeforeRemove = calls.filter((c) => c.url.endsWith("/workspace-skills")).length;
   removeBtn.props.onClick();
   await settle();
+  const wsSkillCallsAfterRemove = calls.filter((c) => c.url.endsWith("/workspace-skills")).length;
+  assert.equal(wsSkillCallsAfterRemove - wsSkillCallsBeforeRemove, 1, "移除工作区自定义来源后只刷新一次 /workspace-skills");
   const removeReq = calls.filter((c) => c.url.endsWith("/custom-source-remove")).at(-1);
   assert.deepEqual(removeReq.body, { id: "project-custom:aaaa1111bbbb2222:my-agent", workspace: "D:/work/alpha/packages/web" }, "移除请求携带 workspace");
   assert.equal(find((node) => node.props["data-source-key"] === "project-custom:aaaa1111bbbb2222:my-agent"), undefined, "移除后来源分组立即消失");
@@ -242,6 +263,21 @@ try {
   await tab("项目技能");
   const noWsAdd = find((node) => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add"));
   assert.equal(noWsAdd.props.options.some((o) => o.value === "root-path"), false, "无可用工作区时隐藏来源目录菜单项");
+
+  // 9. 全局页可查看并清理已失效工作区的孤儿自定义来源。
+  await tab("全局技能");
+  const globalAdd = find((node) => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add"));
+  globalAdd.props.onClick("root-path");
+  render();
+  const orphanItem = find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent"));
+  assert.ok(orphanItem, "来源目录弹窗应列出已失效工作区的孤儿自定义来源");
+  const orphanRemoveBtn = find((node) => node.children?.includes(t("customSource.remove")), orphanItem);
+  assert.ok(orphanRemoveBtn, "孤儿自定义来源旁应提供移除登记按钮");
+  orphanRemoveBtn.props.onClick();
+  await settle();
+  const orphanRemoveReq = calls.filter((c) => c.url.endsWith("/custom-source-remove")).at(-1);
+  assert.deepEqual(orphanRemoveReq.body, { id: "project-custom:eeee5555ffff6666:gone-agent" }, "孤儿清理请求不带 workspace");
+  assert.equal(find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent")), undefined, "清理后孤儿条目从弹窗消失");
 
   console.log("workspace-custom-sources UI tests passed");
 } finally {

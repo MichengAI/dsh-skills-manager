@@ -36,6 +36,7 @@ import {
   updateCustomSource,
   removeCustomSource,
   scanCustomSourceCandidates,
+  isOrphanProjectCustomSource,
   projectRoots,
   resolveWorkspaceTarget,
   listWorkspaces,
@@ -613,7 +614,12 @@ function apply(ctx: HostContext, config?: PluginConfig) {
   };
   const stateWithSources = async (req: Request) => {
     const presetRoots = await getPresetRootsCached(ctx, true);
-    return attachSources(await state({ ...projectOptions(req.headers.get("x-dsh-skills-session")), presetRoots }));
+    const registeredWorkspaces = registeredWorkspacePaths(ctx);
+    return attachSources(await state({
+      ...projectOptions(req.headers.get("x-dsh-skills-session")),
+      presetRoots,
+      ...(registeredWorkspaces ? { registeredWorkspaces } : {}),
+    }));
   };
 
   const handlePost = async (
@@ -893,7 +899,12 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     {
       path: `${API_PREFIX}/custom-source-remove`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, (b, scope) => removeCustomSource(String(b.id || ""), scope ? { projectRoot: scope.projectRoot } : undefined), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, async (b, scope) => {
+        const id = String(b.id || "");
+        if (scope) return removeCustomSource(id, { projectRoot: scope.projectRoot });
+        const allowOrphan = await isOrphanProjectCustomSource(id, registeredWorkspacePaths(ctx));
+        return removeCustomSource(id, allowOrphan ? { allowOrphan: true } : undefined);
+      }, { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/custom-source-scan`,

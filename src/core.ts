@@ -1406,9 +1406,12 @@ function nextCustomSourceId(label: string, taken: Set<string>, prefix = CUSTOM_S
 }
 
 async function cleanupRemovedSourceState(id: string) {
-  // 同步清理 state.json 原文档中该自定义来源的策略、分类与自定义备注，避免留下孤立数据
-  // 注意：不能用 readManagerState()，因为 normalize 会在解析前就先过滤掉非活跃来源导致 dirty 永远为 false
+  // 同步清理 state.json 原文档中该自定义来源的策略、分类与自定义备注，避免留下孤立数据。
+  // 严格遵守 fail-closed 写门：若 state.json 存在但 schema 不可信（writable === false），不覆写用户文件。
+  // 注意：不能直接用 readManagerState().state 写回，因为 normalize 会在解析前过滤掉非活跃来源。
   try {
+    const stateCheck = await readManagerState();
+    if (stateCheck.writable === false) return;
     const raw = await fs.readFile(managerStatePath(), "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -1634,19 +1637,19 @@ export async function updateCustomSource(key: unknown, patch: unknown, options?:
 }
 
 /** 移除登记；技能文件保持原样，面板只是不再扫描这个目录。 */
-export async function removeCustomSource(key: unknown, options?: { projectRoot?: string }) {
+export async function removeCustomSource(key: unknown, options?: { projectRoot?: string; allowOrphan?: boolean }) {
   const id = typeof key === "string" ? key.trim() : "";
   const scoped = await resolveProjectRootOption(options?.projectRoot);
   if (scoped && "ok" in scoped && scoped.ok === false) return scoped;
   const config = loadRootPathConfig();
   if (scoped || isProjectCustomSourceKey(id)) {
     const projectRoot = scoped?.projectRoot;
+    const matchesTarget = (item: ProjectCustomSourceConfig) =>
+      item.id === id && (projectRoot ? pathIdentity(item.projectRoot) === pathIdentity(projectRoot) : options?.allowOrphan === true);
     if (
-      !projectRoot ||
       !PROJECT_CUSTOM_SOURCE_ID_RE.test(id) ||
-      !config.projectCustomSources.some(
-        (item) => item.id === id && pathIdentity(item.projectRoot) === pathIdentity(projectRoot),
-      )
+      (!projectRoot && options?.allowOrphan !== true) ||
+      !config.projectCustomSources.some(matchesTarget)
     )
       return rootPathError(
         "error.customSource.unknown",
@@ -1654,7 +1657,7 @@ export async function removeCustomSource(key: unknown, options?: { projectRoot?:
         { root: id },
       );
     await writeRootPathConfig(config, {
-      projectCustomSources: config.projectCustomSources.filter((item) => item.id !== id),
+      projectCustomSources: config.projectCustomSources.filter((item) => !matchesTarget(item)),
     });
     await cleanupRemovedSourceState(id);
     return { ok: true as const, removed: id };
@@ -1785,6 +1788,33 @@ export async function scanCustomSourceCandidates(inputPath: unknown, options?: {
     });
   }
   return { ok: true as const, root, candidates };
+}
+
+/**
+ * 识别未与任何当前可用工作区对齐的工作区自定义来源（例如原工作区已被删除、改名或取消登记）。
+ */
+export async function findOrphanProjectCustomSources(
+  registeredWorkspaces?: string[],
+  extraProjectRoots: string[] = [],
+): Promise<ProjectCustomSourceConfig[]> {
+  if (!Array.isArray(registeredWorkspaces)) return [];
+  const configured = loadRootPathConfig().projectCustomSources;
+  if (!configured.length) return [];
+  const activeRoots = new Set<string>(extraProjectRoots.filter(Boolean).map((root) => pathIdentity(root)));
+  for (const ws of registeredWorkspaces) {
+    if (typeof ws !== "string" || !isAbsolute(ws)) continue;
+    const found = await nearestProjectRoot(ws);
+    if (found?.root) activeRoots.add(pathIdentity(found.root));
+  }
+  return configured
+    .filter((item) => !activeRoots.has(pathIdentity(item.projectRoot)))
+    .map((item) => ({ ...item }));
+}
+
+export async function isOrphanProjectCustomSource(id: string, registeredWorkspaces?: string[]) {
+  if (!Array.isArray(registeredWorkspaces) || !isProjectCustomSourceKey(id)) return false;
+  const orphans = await findOrphanProjectCustomSources(registeredWorkspaces);
+  return orphans.some((item) => item.id === id);
 }
 
 /**
@@ -5176,6 +5206,10 @@ export async function state(options: ScopeOptions = {}) {
   const userScans = await scanDeduplicatedRoots(user);
   const projectWarnings: Diagnostic[] = [];
   const scoped = await projectRoots(options.projectCwds, projectWarnings);
+  const orphanedProjectCustomSources = await findOrphanProjectCustomSources(
+    options.registeredWorkspaces,
+    scoped.map((item) => item.projectRoot || "").filter(Boolean),
+  );
   const presets = options.presetRoots || [];
   const presetScans = presets.length > 0 ? await scanDeduplicatedRoots(presets) : new Map();
   const policyResult = await readManagerState();
@@ -5185,12 +5219,20 @@ export async function state(options: ScopeOptions = {}) {
     // 创建、导入、仓库安装共用的用户级写入位置，由后端校验过可写性。
     writeDestinations: await repositoryDestinations(presets),
     projects: [] as {root?: string; name?: string; workspaceCwds?: string[]}[],
+    orphanedProjectCustomSources,
     summary: {total: 0, enabled: 0, disabled: 0, issues: 0},
     trash,
     warnings: [
       ...(policyResult.warning ? [policyResult.warning] : []),
       ...projectWarnings,
       ...loadRootPathConfig().warnings,
+      ...(orphanedProjectCustomSources.length > 0
+        ? [{
+            code: "warning.customSource.orphan",
+            params: { count: orphanedProjectCustomSources.length },
+            error: `检测到 ${orphanedProjectCustomSources.length} 个已失效或已移除工作区的自定义来源，可在「来源目录…」中清理。`,
+          }]
+        : []),
     ],
   };
   const all: ViewItem[] = [];

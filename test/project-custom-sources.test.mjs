@@ -190,7 +190,7 @@ try {
   assert.equal(missingRoot?.exists, false, "目录消失后工作区自定义来源仍应返回以便修复或移除");
   assert.ok(missingState.warnings.some((w) => w.code === "warning.rootPath.missing"), "目录消失应产出 missing 告警");
 
-  // 10. 移除工作区自定义来源并清理 raw state.json。
+  // 10. 移除工作区自定义来源并清理 raw state.json；损坏状态进入 fail-closed 时不覆盖 state.json。
   const crossRemove = await core.removeCustomSource(customId, { projectRoot: wsB });
   assert.equal(crossRemove.ok, false);
   assert.equal(crossRemove.code, "error.customSource.unknown", "跨工作区移除必须拒绝");
@@ -202,6 +202,30 @@ try {
   assert.equal(rawStateAfter.disabledSkills?.[customId], undefined, "移除后应清理 state.disabledSkills");
   assert.equal(rawStateAfter.customNotes?.[customId], undefined, "移除后应清理 state.customNotes");
   assert.equal(rawStateAfter.categories?.[customId], undefined, "移除后应清理 state.categories");
+
+  // 10.5 roots.json 重载往返 & fail-closed 下不覆盖损坏的 state.json。
+  const roundTripAdd = await core.addCustomSources({ path: ".my-agent/skills", label: "RoundTrip" }, { projectRoot: wsA });
+  assert.equal(roundTripAdd.ok, true);
+  const roundTripId = roundTripAdd.added[0].id;
+  const reloaded = core.reloadRootPathOverrides();
+  assert.equal(reloaded.warnings.length, 0, "重载有效 projectCustomSources 不应产生告警");
+  assert.ok(
+    reloaded.projectCustomSources.some((item) => item.id === roundTripId),
+    "reloadRootPathOverrides 后应读回 projectCustomSources",
+  );
+  assert.ok(
+    (await core.projectRoots([wsA])).some((root) => root.key === roundTripId),
+    "重载后 projectRoots 仍能识别该工作区自定义来源",
+  );
+
+  // 写入一个 schema 非法（sources 类型错误）但带 customNotes 的 state.json（fail-closed）
+  const stateFile = join(process.env.DSH_HOME, "skills-manager", "state.json");
+  const corruptStateContent = JSON.stringify({ version: 1, sources: "corrupt", customNotes: { [roundTripId]: { "agent-alpha": "keep me" } } }, null, 2);
+  await writeFile(stateFile, corruptStateContent, "utf8");
+  const removedUnderFailClosed = await core.removeCustomSource(roundTripId, { projectRoot: wsA });
+  assert.equal(removedUnderFailClosed.ok, true, "fail-closed 时仍应允许移除 roots.json 来源登记");
+  assert.equal(await readFile(stateFile, "utf8"), corruptStateContent, "fail-closed 状态下 cleanupRemovedSourceState 不得覆写损坏的 state.json");
+  await rm(stateFile, { force: true });
 
   // 11. 单工作区上限 32 条。
   await clearConfig();
@@ -223,6 +247,7 @@ try {
   // 12. HTTP 路由：带 workspace 走宿主登记校验，缺 workspace 拒绝操作 project-custom 来源。
   const { connection, handler } = createTestFetchBridge();
   let invalidated = 0;
+  let registeredEntries = [{ id: "ws-a", title: "alpha", path: wsA }];
   applyHost({
     connection,
     skills: {
@@ -235,7 +260,7 @@ try {
     effect(register) { return register(); },
     emit() {},
     get(name) {
-      if (name === "workspaceRegistry") return { list: () => [{ id: "ws-a", title: "alpha", path: wsA }] };
+      if (name === "workspaceRegistry") return { list: () => registeredEntries };
       return undefined;
     },
   });
@@ -310,6 +335,43 @@ try {
       body: JSON.stringify({ workspace: wsA, id: routeId }),
     });
     assert.equal(removeRes.status, 200);
+
+    // 13. 孤儿检测与清理：工作区取消登记后，/state 应列出孤儿并产出告警，且允许不传 workspace 移除该孤儿。
+    const orphanAddRes = await fetch(`${api}/custom-source-add`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ workspace: wsA, sources: [{ path: ".my-agent/skills", label: "Orphan Agent" }] }),
+    });
+    assert.equal(orphanAddRes.status, 200);
+    const orphanId = (await orphanAddRes.json()).data.added[0].id;
+    registeredEntries = [];
+
+    const orphanStateRes = await fetch(`${api}/state`);
+    assert.equal(orphanStateRes.status, 200);
+    const orphanStateJson = await orphanStateRes.json();
+    assert.ok(
+      Array.isArray(orphanStateJson.data.orphanedProjectCustomSources) &&
+      orphanStateJson.data.orphanedProjectCustomSources.some((item) => item.id === orphanId),
+      "/state 应返回未对齐任何可用工作区的孤儿来源",
+    );
+    assert.ok(
+      orphanStateJson.data.warnings.some((w) => w.code === "warning.customSource.orphan"),
+      "/state 应在检测到孤儿工作区自定义来源时给出告警",
+    );
+
+    const orphanRemoveRes = await fetch(`${api}/custom-source-remove`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id: orphanId }),
+    });
+    assert.equal(orphanRemoveRes.status, 200, "原工作区已取消登记时应允许不传 workspace 清理孤儿条目");
+
+    const afterOrphanRemove = await (await fetch(`${api}/state`)).json();
+    assert.equal(
+      (afterOrphanRemove.data.orphanedProjectCustomSources || []).length,
+      0,
+      "清理后孤儿列表应清空",
+    );
   } finally {
     await new Promise((resolveClose) => server.close(resolveClose));
   }
