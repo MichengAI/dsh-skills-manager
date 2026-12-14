@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.12] - 2026-12-14
+
+### Per-Workspace Custom Read-Only Skill Directories
+
+- **Add custom read-only skill sources per workspace in Project Skills**: in the **Project Skills** tab, open **Source folders…** from the header ➕ menu to register unlisted skill directories (such as a team or custom agent folder like `.my-agent/skills`) for the selected workspace, supporting both workspace-relative paths and external absolute paths (up to 32 per workspace). Discovery, toggles, and DSH session loading remain scoped strictly to that workspace without moving or altering files on disk (#107).
+- **Dot-directory scanning and full source management**: enter `.` or a parent folder in workspace **Source folders…** and click **Scan subfolders** to automatically discover hidden dot-prefixed skill directories such as `.xxxx/skills` inside the workspace. Workspace custom sources support inline path editing, source- and skill-level toggles, categories, custom notes, and safe removal, and remain listed for repair or removal when a configured folder goes missing (#107).
+- **Orphaned configuration detection and cleanup**: if a workspace with registered custom directories is later removed from DSH, **Source folders…** surfaces those orphaned registrations for one-click cleanup.
+- **Downgrade note**: per-workspace custom directory registrations are stored in `~/.dsh/skills-manager/roots.json` alongside global custom sources. If you downgrade to `1.5.11` or earlier and modify source folder settings, the older writer will not preserve workspace custom registrations (skill files on disk remain untouched).
+
 ## [1.5.11] - 2026-12-13
 
 ### DeepSeek Harness 0.3.0 Host Compatibility

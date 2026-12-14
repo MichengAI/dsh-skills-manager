@@ -124,7 +124,7 @@ Opções disponíveis:
 
 ### Fontes personalizadas
 
-Para adicionar um agente ausente na lista, abra o menu ➕ e selecione «Pastas de origem…».
+Para adicionar um agente ausente na lista, abra o menu ➕ e selecione «Pastas de origem…» em **Skills globais** ou **Skills do projeto**. Na aba de projeto, é possível registrar diretórios somente leitura por espaço de trabalho (caminhos relativos como `.my-agent/skills` ou absolutos, até 32 por espaço), verificar subpastas ocultas com ponto (`.xxxx/skills`) e limpar registros órfãos de espaços removidos.
 
 ### Predefinições de Agente (Agent Presets)
 

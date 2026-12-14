@@ -124,7 +124,7 @@ Verfügbare Optionen:
 
 ### Benutzerdefinierte Quellen
 
-Für nicht aufgeführte Agents können Sie im ➕-Menü über «Quellordner…» eigene Pfade registrieren.
+Für nicht aufgeführte Agents können Sie in **Globale Skills** oder **Projekt-Skills** im ➕-Menü über «Quellordner…» eigene Pfade registrieren. Pro Arbeitsbereich lassen sich schreibgeschützte Verzeichnisse (relative Pfade wie `.my-agent/skills` oder absolute Pfade, bis zu 32 pro Arbeitsbereich) hinzufügen, versteckte Punkt-Unterordner (`.xxxx/skills`) automatisch scannen sowie verwaiste Einträge entfernter Arbeitsbereiche bereinigen.
 
 ### Agent-Voreinstellungen (Agent Presets)
 

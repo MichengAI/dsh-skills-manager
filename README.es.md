@@ -152,7 +152,7 @@ description: Ayuda para revisar código de forma sistemática
 
 ### Fuentes personalizadas
 
-Si usas un agente que no figure en la lista anterior, puedes registrarlo mediante el menú ➕ seleccionando «Carpetas de origen…».
+Si usas un agente que no figure en la lista anterior, puedes registrarlo mediante el menú ➕ seleccionando «Carpetas de origen…» en **Habilidades globales** o **Habilidades del proyecto**. En la vista de proyecto puedes añadir directorios de solo lectura por espacio de trabajo (rutas relativas como `.my-agent/skills` o absolutas, hasta 32 por espacio), escanear subcarpetas ocultas con punto (`.xxxx/skills`) y limpiar registros huérfanos de espacios eliminados.
 
 ### Preajustes de Agente (Agent Presets)
 

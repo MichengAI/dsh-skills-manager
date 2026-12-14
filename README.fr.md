@@ -124,7 +124,7 @@ Options disponibles :
 
 ### Sources personnalisées
 
-Pour ajouter un agent non répertorié, utilisez le menu ➕ et sélectionnez « Dossiers sources… ».
+Pour ajouter un agent non répertorié, utilisez le menu ➕ et sélectionnez « Dossiers sources… » dans **Compétences globales** ou **Compétences du projet**. Dans l'onglet Projet, vous pouvez enregistrer des répertoires en lecture seule par espace de travail (chemins relatifs comme `.my-agent/skills` ou absolus, jusqu'à 32 par espace), analyser les sous-dossiers cachés commençant par un point (`.xxxx/skills`) et nettoyer les entrées orphelines d'espaces supprimés.
 
 ### Préréglages d'agent (Agent Presets)
 

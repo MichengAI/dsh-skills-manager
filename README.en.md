@@ -76,7 +76,7 @@ dsh plugin --profile web add @michengai/dsh-skills-manager@latest --registry=htt
 
 Restart DSH, refresh the page, and open **Settings → Skills**. To update, update in the host plugin manager or run the installation command again.
 
-- Plugin `1.5.11` is tested with DeepSeek Harness `0.2.2-rc.1`, `0.2.2-rc.5`, `0.2.3-alpha.4`, `0.3.0-rc.1`.
+- Plugin `1.5.12` is tested with DeepSeek Harness `0.2.2-rc.1`, `0.2.2-rc.5`, `0.2.3-alpha.4`, `0.3.0-rc.1`.
 - Host compatibility: DeepSeek Harness `0.2.2-rc.1` through `0.3.x` (`>=0.2.2-rc.1 <0.4.0-0`), forwards-compatible with subsequent `0.3.x` releases without requiring routine plugin version bumps. Legacy versions and breaking changes in the `0.4.0` generation are rejected by the version gate. If you still use a `0.1.x` host, install plugin `1.1.23`; if you use a `0.2.0.x` or `0.2.1.x` host, install plugin `1.4.12` instead of `@latest`.
 - **Reverse proxy deployment**: Supports hosting DSH behind prefix-stripping reverse proxies (e.g. `/app/dsh/`). API and update endpoints resolve against the page base URI (`document.baseURI`).
 
@@ -124,7 +124,7 @@ The repository view does not move skill files; individual skill controls remain 
    - Categorize and toggle skills by source; same-name precedence automatically highlights shadowed copies.
 2. **Project Skills**
    - Select any registered workspace from the dropdown to manage its project-level skills (`<project>/.dsh/skills`, etc.).
-   - Scans and searches only the selected workspace; project copies take precedence over global counterparts.
+   - Scans and searches only the selected workspace; project copies take precedence over global counterparts; open **Source folders…** from the header ➕ menu to register custom read-only directories for that workspace.
 3. **Discover**
    - **Public Catalogs**: Direct integration with ClawHub and skills.sh to find and install popular community skills;
    - **GitHub Repositories**: Subscribe to public repositories, scan skill lists, preview diffs, and install copies with local edit protections.
@@ -187,11 +187,11 @@ External agent sources (CC Switch, Codex, Claude Code and others) can be pointed
 
 ### Custom sources (agents outside the list)
 
-An agent that is not in the table above does not need to wait for a release: open **Source folders…** under the ➕ menu, choose **Add source** and point it at the agent's skills folder. Custom sources behave like built-in external sources — read-only, nothing moved or modified — and support grouping, drag-and-drop organisation, and source-level plus category-level toggles. The display name defaults to the folder name and can be overridden.
+An agent that is not in the table above does not need to wait for a release: open **Source folders…** under the ➕ menu in either **Global Skills** or **Project Skills**, choose **Add source**, and point it at the agent's skills folder (workspace registrations accept workspace-relative paths such as `.my-agent/skills` as well as full paths and apply only to that workspace's sessions). Custom sources behave like built-in external sources — read-only, nothing moved or modified — and support grouping, drag-and-drop organisation, and source-level plus category-level toggles. The display name defaults to the folder name and can be overridden.
 
-When an agent keeps a separate skills folder per sub-profile (multiple accounts or workspaces), point at the **product folder** and choose **Scan subfolders**: the plugin looks two levels down for every `skills` folder containing `SKILL.md` and lists them as candidates named `product / subfolder`, each with its skill count, so you can register them in one go. Scanning only produces candidates and never registers anything by itself; candidates overlapping an existing source are flagged and cannot be added.
+When an agent keeps a separate skills folder per sub-profile (multiple accounts or workspaces), point at the **product folder** and choose **Scan subfolders**: the plugin looks two levels down for every `skills` folder containing `SKILL.md` (including hidden dot-prefixed directories such as `.xxxx/skills` when scanning inside a workspace) and lists them as candidates named `product / subfolder`, each with its skill count, so you can register them in one go. Scanning only produces candidates and never registers anything by itself; candidates overlapping an existing source are flagged and cannot be added.
 
-Registrations live in the `customSources` section of `roots.json`, alongside the folder overrides. Removing a registration only deletes that record — the skill files on disk are left untouched. Up to 32 custom sources are supported.
+Registrations live in `~/.dsh/skills-manager/roots.json` alongside global folder overrides, with a limit of 32 custom sources globally and 32 per workspace. Removing a registration only deletes that record — the skill files on disk are left untouched; if a registered workspace is later removed from DSH, **Source folders…** flags its orphaned registrations for one-click cleanup.
 
 ### Agent Presets
 
