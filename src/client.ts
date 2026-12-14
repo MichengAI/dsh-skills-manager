@@ -697,6 +697,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var csr = react.useState<CustomSourceScanResult | null>(null), customSourceScan = csr[0], setCustomSourceScan = csr[1];
       var csb = react.useState(false), customSourceBusy = csb[0], setCustomSourceBusy = csb[1];
       var cse = react.useState<string | null>(null), customSourceError = cse[0], setCustomSourceError = cse[1];
+      var ose = react.useState<string | null>(null), orphanSourceError = ose[0], setOrphanSourceError = ose[1];
       var ds = react.useState<Detail | null>(null), detail = ds[0], setDetail = ds[1];
       var dsk = react.useState<SkillView | null>(null), detailSkill = dsk[0], setDetailSkill = dsk[1];
       var copySt = react.useState<"idle" | "copied" | "failed">("idle"), copyState = copySt[0], setCopyState = copySt[1];
@@ -742,6 +743,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         setCustomSourceOpen(false);
         setCustomSourceScan(null);
         setCustomSourceError(null);
+        setOrphanSourceError(null);
         setModal({ type: "root-path", root: root.key, label: displayName, path: root.path || "", defaultPath: root.defaultPath, ...(workspacePath ? { workspace: workspacePath } : {}) });
       }
       // 浏览走宿主自己的目录选择器（桌面端是系统文件夹对话框），选中的路径只回填输入框。
@@ -852,9 +854,9 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       }
       function removeOrphanCustomSource(id: string) {
         if (busy) return;
-        setRootPathError(null);
+        setOrphanSourceError(null);
         post("/custom-source-remove", { id: id }, "customSource.removed")
-          .catch(function (error) { setRootPathError(translateError(t, error)); });
+          .catch(function (error) { setOrphanSourceError(translateError(t, error)); });
       }
       function updateForm(key: string, value: string) { setForm(Object.assign({}, form, { [key]: value })); }
       var data = snapshot.data || { roots: [], writeDestinations: [], projects: [], orphanedProjectCustomSources: [], trash: [], warnings: [] }, allRoots = data.roots || [];
@@ -878,6 +880,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         setRootPathValue("");
         setRootPathPicking(false);
         setRootPathError(null);
+        setOrphanSourceError(null);
         setCustomSourcePath("");
         setCustomSourceLabel("");
         setModal({ type: "root-path", root: "", label: "", path: "", ...(workspacePath ? { workspace: workspacePath } : {}) });
@@ -1654,7 +1657,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
           key: "root-path",
           title: hasSelectedRoot ? t("rootPath.title", { name: rootPathModal.label }) : t("customSource.title"),
           closeLabel: t("btn.close"),
-          onClose: function () { setModal(null); setRootPathError(null); }
+          onClose: function () { setModal(null); setRootPathError(null); setOrphanSourceError(null); }
         },
           h("div", { className: "dssm-form" },
             hasSelectedRoot ? h(React.Fragment, null,
@@ -1729,10 +1732,11 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
                     h("span", { className: "dssm-custom-candidate-name" }, item.label),
                     h("span", { className: "dssm-custom-candidate-meta" }, t("customSource.orphanMeta", { projectRoot: item.projectRoot, path: item.path }))),
                   hostButton(t("customSource.remove"), function () { removeOrphanCustomSource(item.id); }, "outline", busy));
-              })
+              }),
+              orphanSourceError ? h("div", { className: "dssm-feedback dssm-error", role: "alert" }, orphanSourceError) : null
             ) : null),
           h("div", { className: "dssm-modal-actions" },
-            hostButton(t(hasSelectedRoot ? "btn.cancel" : "btn.close"), function () { setModal(null); setRootPathError(null); }, "outline"),
+            hostButton(t(hasSelectedRoot ? "btn.cancel" : "btn.close"), function () { setModal(null); setRootPathError(null); setOrphanSourceError(null); }, "outline"),
             hasSelectedRoot ? hostButton(t("rootPath.save"), function () { saveRootPath((rootPathValue || "").trim()); }, "primary", busy || !(rootPathValue || "").trim()) : null)));
       }
 

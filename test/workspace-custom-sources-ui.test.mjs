@@ -47,6 +47,7 @@ const details = {
 let orphanedProjectCustomSources = [
   { id: "project-custom:eeee5555ffff6666:gone-agent", projectRoot: "D:/work/gone", label: "Gone Agent", path: "D:/work/gone/.gone/skills" },
 ];
+let failOrphanRemove = false;
 const calls = [];
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url, options = {}) => {
@@ -116,6 +117,9 @@ globalThis.fetch = async (url, options = {}) => {
     return { ok: true, json: async () => ({ ok: true, data: { ok: true, root: { key: body.key, path: body.path } } }) };
   }
   if (path === "/custom-source-remove") {
+    if (failOrphanRemove && !body.workspace) {
+      return { ok: false, status: 400, json: async () => ({ ok: false, code: "error.customSource.unknown", error: "未知自定义来源" }) };
+    }
     details["D:/work/alpha"].roots = details["D:/work/alpha"].roots.filter((r) => r.key !== body.id);
     orphanedProjectCustomSources = orphanedProjectCustomSources.filter((r) => r.id !== body.id);
     return { ok: true, json: async () => ({ ok: true, data: { ok: true, removed: body.id } }) };
@@ -273,11 +277,19 @@ try {
   assert.ok(orphanItem, "来源目录弹窗应列出已失效工作区的孤儿自定义来源");
   const orphanRemoveBtn = find((node) => node.children?.includes(t("customSource.remove")), orphanItem);
   assert.ok(orphanRemoveBtn, "孤儿自定义来源旁应提供移除登记按钮");
+  failOrphanRemove = true;
   orphanRemoveBtn.props.onClick();
+  await settle();
+  const orphanAlert = find((node) => node.props.role === "alert", dialog());
+  assert.ok(orphanAlert && String(orphanAlert.children?.[0] || "").includes(t("error.customSource.unknown")), "无选中来源弹窗中孤儿移除失败也应在弹窗内展示错误提示");
+  assert.ok(find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent")), "移除失败时孤儿条目仍保留");
+  failOrphanRemove = false;
+  find((node) => node.children?.includes(t("customSource.remove")), find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent"))).props.onClick();
   await settle();
   const orphanRemoveReq = calls.filter((c) => c.url.endsWith("/custom-source-remove")).at(-1);
   assert.deepEqual(orphanRemoveReq.body, { id: "project-custom:eeee5555ffff6666:gone-agent" }, "孤儿清理请求不带 workspace");
   assert.equal(find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent")), undefined, "清理后孤儿条目从弹窗消失");
+  assert.equal(find((node) => node.props.role === "alert", dialog()), undefined, "再次清理成功后弹窗内错误提示消失");
 
   console.log("workspace-custom-sources UI tests passed");
 } finally {
