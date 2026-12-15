@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.14] - 2026-12-15
+
+### Bulk Secondary Install & Preflight Conflict Detection for Subscribed Repository Skills
+
+- **Batch-install already-installed repository skills into additional destinations**: in **Discover Skills** -> **Git repositories**, selecting an already-installed copy or skill now activates the **Install** action on the bulk toolbar (deduplicated per skill even when multiple copies of the same skill are checked), letting you roll out subscribed skills to extra workspaces or user directories in one batch (#115).
+- **Real-time same-destination conflict preflight**: switching target workspaces or user directories in the bulk install preflight modal immediately flags skills that already exist at the chosen destination as conflicting and skips them safely before execution, disabling **Run** if nothing runnable remains.
+- **Cleaner toolbar & visible selection checkboxes**: the bulk **Install** button now stays hidden when none of the selected skills are installable, and selection checkboxes across repository skills and category assignment modals remain properly sized and visible on DeepSeek Harness `0.3.0-rc.2`.
+
 ## [1.5.13] - 2026-12-15
 
 ### DeepSeek Harness 0.3.0-rc.2 Host Compatibility
