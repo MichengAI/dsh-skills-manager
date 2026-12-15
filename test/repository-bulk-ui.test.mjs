@@ -472,3 +472,11 @@ test('issue 115: failed secondary batch install of an already-installed skill re
     '第二次重试执行后应展示成功结果'
   );
 });
+
+test('bulk checkbox CSS hides only the trailing label span and preserves host Checkbox control span', async () => {
+  const h = harness([skill('alpha')]);
+  await h.settle();
+  const css = h.all().filter(n => n.type === 'style').map(n => n.children.join('')).join('\n');
+  assert.equal(css.includes('.dssm-bulk-check>span,'), false, '不能用 .dssm-bulk-check>span 误隐藏宿主复选框控件 span');
+  assert.ok(css.includes('.dssm-bulk-check>span:last-child,.dssm-bulk-check>span:last-child *'), '仅视觉隐藏末尾的文字标签 span');
+});

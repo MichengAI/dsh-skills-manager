@@ -199,6 +199,9 @@ try {
   assert.ok(nodes(addModal).some(node => node.props.className === "dssm-batch-item" && textOf(node).includes("loose")), "可选列表中包含未归类的 loose 技能");
   const looseBox = () => nodes(addModal).find(node => node.props?.className === "dssm-batch-check");
   assert.ok(looseBox(), "可选列表使用宿主复选框而非原生 input");
+  const rootCss = nodes().filter(node => node.type === "style").map(node => node.children.join("")).join("\n");
+  assert.equal(rootCss.includes(".dssm-batch-check>span,"), false, "不能用 .dssm-batch-check>span 误隐藏宿主复选框控件 span");
+  assert.ok(rootCss.includes(".dssm-batch-check>span:last-child,.dssm-batch-check>span:last-child *"), "仅视觉隐藏末尾的文字标签 span");
   assert.equal(typeof looseBox().type, "function", "复选框来自宿主原语");
   assert.equal(looseBox().props.checked, false);
   assert.ok(looseBox().props.label.includes("loose"), "复选框带可读名称");

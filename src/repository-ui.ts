@@ -115,8 +115,8 @@ const CSS = `
 /** 批量选择与结果矩阵的样式；与主样式分开，避免影响其他面板。 */
 const BULK_CSS = `
 .dssm-bulk-check{flex:none;gap:0!important;font-size:0;line-height:0}
-/* 视觉隐藏宿主标签，但保留其无障碍名称；font-size 归零用于兼容 DOM 结构不同的旧宿主。 */
-.dssm-bulk-check>span,.dssm-bulk-check>span *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* 仅视觉隐藏宿主末尾的文字标签 span，避免误伤前置复选框控件 span（如 CeB8Fa_control）；font-size 归零用于兼容 DOM 结构不同的旧宿主。 */
+.dssm-bulk-check>span:last-child,.dssm-bulk-check>span:last-child *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 .dssm-bulk-repo{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9);user-select:none;white-space:nowrap}
 .dssm-bulk-repo:hover{color:var(--dsw-alias-label-primary,#eeeeee)}
