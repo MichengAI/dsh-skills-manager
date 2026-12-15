@@ -1,8 +1,8 @@
 // 在隔离的 Chromium 中测量仓库行。复用实际渲染树和生产样式，不依赖外网或用户配置。
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -59,6 +59,7 @@ export async function checkRepositoryLayout(row, css) {
     }
     console.log("仓库行布局测量通过", results);
   } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    // 调用方可能启用 mock.timers 冻结 setTimeout，不能使用带定时器重试的异步 rm。
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
