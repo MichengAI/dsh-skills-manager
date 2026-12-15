@@ -12,7 +12,7 @@ type Feedback = {error?: boolean; payload?: unknown; key?: string; name?: string
 type Installation = Feedback & CopyTarget & {id: string; path: string; pending?: boolean; action?: 'install' | 'uninstall'};
 type CatalogCopy = { id: string; name: string; installedRoot: RepositoryRoot; installedWorkspace?: string; canUninstall?: boolean };
 type RepoModal = {type: 'add' | 'manage'} | {type: 'remove'; repo: RepoView} | {type: 'install' | 'uninstall'; repo: RepoView; skill: RepoSkill; copy?: RepoCopy} | {type: 'detail'; repo: RepoView; detail?: ApiRoutes['/repositories/detail']; loading?: boolean; failed?: boolean} | {type: 'catalog-detail'; detail?: ApiRoutes['/catalog/detail']; loading?: boolean; failed?: boolean} | {type: 'catalog-install'; target: CatalogTarget} | {type: 'catalog-uninstall'; copy: CatalogCopy} | {type: 'review' | 'rollback'; repo: RepoView; skill: RepoSkill; copy: RepoCopy; detail: ApiRoutes['/repositories/preview']} | {type: 'bulk-review'} | {type: 'bulk-done'};
-type BulkBucket = PreviewBucket | 'available' | 'uninstallable' | 'rollbackable' | 'unavailable' | 'error';
+type BulkBucket = PreviewBucket | 'available' | 'conflict' | 'uninstallable' | 'rollbackable' | 'unavailable' | 'error';
 type BulkItem = { key: string; repo: RepoView; skill: RepoSkill; copy?: RepoCopy; token?: string; bucket: BulkBucket; error?: unknown };
 type BulkPolicy = { localModified: 'skip' | 'overwrite' };
 type BulkResult = { key: string; label: string; detail: string; status: BatchStatus; error?: unknown; reason?: string };
@@ -52,7 +52,7 @@ export const repositoryLocales = {
     "repo.bulk.selectSkill": "选择技能 {name}", "repo.bulk.selectCopy": "选择 {name} 的位置 {target}", "repo.bulk.checkingAll": "正在预检 {total} 项…", "repo.bulk.replacing": "正在批量替换技能文件…",
     "repo.bulk.preflightTitle": "批量预检", "repo.bulk.preflightHint": "预检不会修改文件。执行时按顺序逐个处理，单项失败不会影响其余项。", "repo.bulk.blockingHint": "批量操作进行中，请勿关闭窗口或刷新页面。", "repo.bulk.failed": "操作失败", "repo.bulk.noUpdates": "没有可更新的技能（已检查 {total} 项）",
     "repo.bulk.installTitle": "批量安装 {count} 个技能", "repo.bulk.updateTitle": "批量更新 {count} 个技能", "repo.bulk.uninstallTitle": "批量卸载 {count} 个技能", "repo.bulk.rollbackTitle": "批量恢复 {count} 个技能",
-    "repo.bulk.bucket.available": "可安装", "repo.bulk.bucket.updatable": "可更新", "repo.bulk.bucket.rollbackable": "可恢复", "repo.bulk.bucket.unchanged": "无变化", "repo.bulk.bucket.localModified": "本地已修改", "repo.bulk.bucket.uninstallable": "可卸载", "repo.bulk.bucket.unavailable": "位置不可用", "repo.bulk.bucket.error": "预检失败",
+    "repo.bulk.bucket.available": "可安装", "repo.bulk.bucket.conflict": "同名冲突", "repo.bulk.bucket.updatable": "可更新", "repo.bulk.bucket.rollbackable": "可恢复", "repo.bulk.bucket.unchanged": "无变化", "repo.bulk.bucket.localModified": "本地已修改", "repo.bulk.bucket.uninstallable": "可卸载", "repo.bulk.bucket.unavailable": "位置不可用", "repo.bulk.bucket.error": "预检失败",
     "repo.bulk.policyLocalModified": "本地已修改项：备份后覆盖", "repo.bulk.apply": "开始执行", "repo.bulk.executable": "将执行 {count} 项，跳过 {skipped} 项",
     "repo.bulk.doneTitle": "批量结果", "repo.bulk.result": "批量完成：成功 {ok} · 失败 {failed} · 跳过 {skipped} · 未执行 {notRun}", "repo.bulk.retry": "重试失败项", "repo.bulk.refreshWarning": "批量操作已完成，但列表刷新失败；请手动刷新确认。", "repo.bulk.nothingToRetry": "失败项已不可重试（状态已变化），请刷新列表后重新选择。",
     "repo.bulk.status.ok": "成功", "repo.bulk.status.failed": "失败", "repo.bulk.status.skipped": "跳过", "repo.bulk.status.notRun": "未执行",
@@ -87,7 +87,7 @@ export const repositoryLocales = {
     "repo.bulk.selectSkill": "Select skill {name}", "repo.bulk.selectCopy": "Select location {target} for {name}", "repo.bulk.checkingAll": "Preflighting {total} items…", "repo.bulk.replacing": "Replacing skill files…",
     "repo.bulk.preflightTitle": "Bulk preflight", "repo.bulk.preflightHint": "Preflight only reads state and changes nothing. Items run one by one; a failed item does not stop the rest.", "repo.bulk.blockingHint": "The batch is running. Keep this window open and do not refresh.", "repo.bulk.failed": "Operation failed", "repo.bulk.noUpdates": "No updates available (checked {total})",
     "repo.bulk.installTitle": "Install {count} skills", "repo.bulk.updateTitle": "Update {count} skills", "repo.bulk.uninstallTitle": "Uninstall {count} skills", "repo.bulk.rollbackTitle": "Restore {count} skills",
-    "repo.bulk.bucket.available": "Installable", "repo.bulk.bucket.updatable": "Updatable", "repo.bulk.bucket.rollbackable": "Restorable", "repo.bulk.bucket.unchanged": "No changes", "repo.bulk.bucket.localModified": "Locally modified", "repo.bulk.bucket.uninstallable": "Uninstallable", "repo.bulk.bucket.unavailable": "Location unavailable", "repo.bulk.bucket.error": "Preflight failed",
+    "repo.bulk.bucket.available": "Installable", "repo.bulk.bucket.conflict": "Name conflict", "repo.bulk.bucket.updatable": "Updatable", "repo.bulk.bucket.rollbackable": "Restorable", "repo.bulk.bucket.unchanged": "No changes", "repo.bulk.bucket.localModified": "Locally modified", "repo.bulk.bucket.uninstallable": "Uninstallable", "repo.bulk.bucket.unavailable": "Location unavailable", "repo.bulk.bucket.error": "Preflight failed",
     "repo.bulk.policyLocalModified": "Locally modified items: back up and overwrite", "repo.bulk.apply": "Run batch", "repo.bulk.executable": "{count} will run, {skipped} will be skipped",
     "repo.bulk.doneTitle": "Bulk results", "repo.bulk.result": "Batch finished: {ok} succeeded · {failed} failed · {skipped} skipped · {notRun} not run", "repo.bulk.retry": "Retry failed items", "repo.bulk.refreshWarning": "The batch finished but the list refresh failed. Refresh manually to confirm.", "repo.bulk.nothingToRetry": "These items can no longer be retried (their state changed). Refresh the list and select again.",
     "repo.bulk.status.ok": "Done", "repo.bulk.status.failed": "Failed", "repo.bulk.status.skipped": "Skipped", "repo.bulk.status.notRun": "Not run",
@@ -931,6 +931,35 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     function bulkExecutableCount(state: BulkState) {
       return state.items.filter(item => bulkSkipReason(item, state.op, state.policy) === null).length;
     }
+    function hasCopyAtDestination(skill: RepoSkill, scope: { root?: string; workspace?: string }): boolean {
+      const copies = copiesOf(skill);
+      if (!copies.length) return false;
+      if (scope.workspace) {
+        const targetId = pathIdentity(scope.workspace);
+        const matchedRow = workspaces.find(row =>
+          row.registeredPaths.some(item => pathIdentity(item) === targetId) ||
+          (!!row.projectRoot && pathIdentity(row.projectRoot) === targetId)
+        );
+        const rootId = matchedRow?.projectRoot ? pathIdentity(matchedRow.projectRoot) : null;
+        return copies.some(copy => {
+          if (!copy.installedWorkspace) return false;
+          const copyId = pathIdentity(copy.installedWorkspace);
+          return copyId === targetId || (!!rootId && copyId === rootId);
+        });
+      }
+      if (scope.root) {
+        return copies.some(copy => !copy.installedWorkspace && (copy.installedRoot || 'dsh') === scope.root);
+      }
+      return false;
+    }
+    function resolveInstallItems(items: BulkItem[]): BulkItem[] {
+      const scope = destinationPayload(destination);
+      return items.map(item => {
+        if (item.bucket !== 'available' && item.bucket !== 'conflict') return item;
+        const bucket: BulkBucket = hasCopyAtDestination(item.skill, scope) ? 'conflict' : 'available';
+        return bucket === item.bucket ? item : { ...item, bucket };
+      });
+    }
     function scheduleBulk(op: BatchOp, items: BulkItem[]) {
       setBulk({ op, phase: 'preflight', items, results: [], policy: bulkPolicy });
       setModal({ type: 'bulk-review' });
@@ -1018,11 +1047,11 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     async function applyBulk() {
       const state = bulk;
       if (!state || state.phase !== 'preflight' || locked.current) return;
-      const items = state.items;
+      const items = state.op === 'install' ? resolveInstallItems(state.items) : state.items;
       abortRef.current = false;
       setStopping(false);
       // 执行期间保持预检弹窗并锁定关闭，避免用户干预仍在进行的批量操作。
-      setBulk({ ...state, phase: 'running' });
+      setBulk({ ...state, phase: 'running', items });
       const task = perform(async () => {
         const outcomes = new Map<string, BatchOutcome>();
         const runnable: BulkItem[] = [];
@@ -1111,7 +1140,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         if (!mounted.current) return;
         const refreshed = await Promise.allSettled([load(), Promise.resolve().then(() => onInstalled?.())]);
         if (!mounted.current) return;
-        setBulk({ ...state, phase: 'done', results: mapped });
+        setBulk({ ...state, phase: 'done', items, results: mapped });
         setModal({ type: 'bulk-done' });
         // 结果摘要已显示在结果弹窗中，页面反馈条只保留刷新失败提示，避免同一摘要出现两次。
         setFeedback(refreshed.some(result => result.status === 'rejected') ? { key: 'repo.bulk.refreshWarning' } : null);
@@ -1338,7 +1367,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
               footer = h(react.Fragment, null, button("repo.cancel", close), button(modal.detail.localModified ? "repo.overwrite" : modal.type === "rollback" ? "repo.confirmRollback" : "repo.confirmUpdate", update, false, !modal.detail.changes.length || !copyTarget(modal.copy)));
             }
       if (modal.type === "bulk-review" && bulk) {
-        const state = bulk;
+        const state = bulk.op === "install" ? { ...bulk, items: resolveInstallItems(bulk.items) } : bulk;
         const running = state.phase === "running";
         const counts = bucketCounts(state.items);
         const executable = bulkExecutableCount(state);

@@ -3,8 +3,9 @@ import { afterEach, test } from 'node:test';
 afterEach(() => { globalThis.sessionStorage?.clear?.(); });
 import assert from 'node:assert/strict';
 import { createRepositoryUI, repositoryLocales } from '../src/repository-ui.ts';
+import { destinationPayload as realDestinationPayload } from '../src/destination-picker.ts';
 
-function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces = [], destinationPayloadValue = { root: 'dsh' } } = {}) {
+function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces = [], destinationPayloadValue = { root: 'dsh' }, destinationPayload = () => destinationPayloadValue } = {}) {
   globalThis.sessionStorage?.clear?.();
   let values = [], deps = [], effects = [], cleanup = [], cursor = 0, ui;
   const react = {
@@ -21,7 +22,7 @@ function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces
   const Input = Object.assign(function Input(){}, { TextArea: 'textarea' });
   const Button = 'host-button', Modal = 'modal', SourceSelect = 'select', Checkbox = 'host-checkbox';
   const t = (key, args = {}) => Object.entries(args).reduce((s,[k,v]) => s.replaceAll(`{${k}}`,String(v)), repositoryLocales[locale][key] || key);
-  const useUI = createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination:{DestinationPicker:'picker',defaultDestination:()=>({scope:'user',location:'dsh'}),destinationPayload:()=>destinationPayloadValue,destinationReady:()=>true}, api, headers:{}, translateError: (t,e) => e?.code ? t(e.code) : e?.message });
+  const useUI = createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination:{DestinationPicker:'picker',defaultDestination:()=>({scope:'user',location:'dsh'}),destinationPayload,destinationReady:()=>true}, api, headers:{}, translateError: (t,e) => e?.code ? t(e.code) : e?.message });
   let installed = async () => {};
   function render(){ cursor=0; ui=useUI({active:true,t,onInstalled:installed}); }
   async function settle(){ for(let j=0;j<5;j++){render(); for(const e of effects.splice(0)){cleanup[e.i]?.();cleanup[e.i]=e.fn();} await new Promise(setImmediate);} render(); }
@@ -479,4 +480,76 @@ test('bulk checkbox CSS hides only the trailing label span and preserves host Ch
   const css = h.all().filter(n => n.type === 'style').map(n => n.children.join('')).join('\n');
   assert.equal(css.includes('.dssm-bulk-check>span,'), false, '不能用 .dssm-bulk-check>span 误隐藏宿主复选框控件 span');
   assert.ok(css.includes('.dssm-bulk-check>span:last-child,.dssm-bulk-check>span:last-child *'), '仅视觉隐藏末尾的文字标签 span');
+});
+
+test('issue 115: bulk install preflight dynamically marks same-destination copies as conflict and skips them', async () => {
+  const workspaces = [
+    { name: 'Workspace A', projectRoot: 'D:\\Real\\ws-a', registeredPaths: ['D:\\Link\\ws-a'], available: true },
+    { name: 'Workspace B', projectRoot: 'D:\\Real\\ws-b', registeredPaths: ['D:\\Link\\ws-b'], available: true },
+  ];
+  const installedAlpha = {
+    ...skill('alpha'),
+    status: 'installed',
+    installations: [
+      { installedRoot: 'dsh', tracked: true, canUninstall: true, canRollback: false },
+      { installedRoot: 'dsh', installedWorkspace: 'd:/real/ws-a/', tracked: true, canUninstall: true, canRollback: false },
+    ],
+  };
+  const h = harness([installedAlpha, skill('beta')], { workspaces, destinationPayload: realDestinationPayload });
+  h.setHandler(async (path, options) => path.endsWith('/installMany') ? { results: JSON.parse(options.body).items.map(item => ({ ...item, ok: true })) } : {});
+  await h.settle();
+  await selectAll(h);
+
+  h.byText('Install 2').props.onClick();
+  await h.settle();
+
+  // 默认目标为用户目录 dsh：alpha 在 dsh 已有副本，预检应实时标记为同名冲突并跳过。
+  assert.ok(h.all().some(n => n.children.includes('Name conflict · 1')), '默认 dsh 目标下应展示 Name conflict · 1');
+  assert.ok(h.all().some(n => n.children.includes('Installable · 1')), 'beta 仍应为 Installable · 1');
+  assert.ok(h.all().some(n => n.children.includes('1 will run, 1 will be skipped')));
+  assert.equal(h.byText('Run batch').props.disabled, false);
+
+  // 切换到未安装的 ws-b：alpha 冲突解除，两项均可安装。
+  h.find(n => n.type === 'picker').props.onChange({ scope: 'workspace', workspace: 'D:\\Link\\ws-b' });
+  await h.settle();
+  assert.equal(h.all().some(n => n.children.includes('Name conflict · 1')), false, '切换到 ws-b 后冲突标记应解除');
+  assert.ok(h.all().some(n => n.children.includes('Installable · 2')));
+  assert.ok(h.all().some(n => n.children.includes('2 will run, 0 will be skipped')));
+
+  // 切换到已安装（且登记路径与 projectRoot 不同）的 ws-a：应再次命中同名冲突。
+  h.find(n => n.type === 'picker').props.onChange({ scope: 'workspace', workspace: 'D:\\Link\\ws-a' });
+  await h.settle();
+  assert.ok(h.all().some(n => n.children.includes('Name conflict · 1')), '切换到 ws-a 后应通过 projectRoot 归一化识别冲突');
+  assert.ok(h.all().some(n => n.children.includes('1 will run, 1 will be skipped')));
+
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+
+  const installCalls = h.calls.filter(c => c.path.endsWith('/installMany'));
+  assert.equal(installCalls.length, 1);
+  assert.deepEqual(installCalls[0].body, { items: [{ id: 'r', path: 'beta' }], workspace: 'D:\\Link\\ws-a' });
+  assert.ok(
+    h.all().some(n => n.children.some(c => typeof c === 'string' && c.includes('Batch finished: 1 succeeded · 0 failed · 1 skipped · 0 not run'))),
+    '执行结果应记录 1 项成功、1 项因冲突跳过'
+  );
+  assert.ok(h.all().some(n => n.children.includes('Skipped') && n.type === 'span'));
+  assert.ok(h.all().some(n => n.children.includes('Name conflict') && n.type === 'span'));
+});
+
+test('issue 115: bulk install preflight disables Run batch when all selected items already exist at destination', async () => {
+  const h = harness([copySkill('alpha')], { destinationPayload: realDestinationPayload });
+  await h.settle();
+  await selectAll(h);
+  h.byText('Install 1').props.onClick();
+  await h.settle();
+
+  assert.ok(h.all().some(n => n.children.includes('Name conflict · 1')));
+  assert.ok(h.all().some(n => n.children.includes('0 will run, 1 will be skipped')));
+  assert.equal(h.byText('Run batch').props.disabled, true, '全部冲突时开始执行按钮必须禁用');
+
+  h.find(n => n.type === 'picker').props.onChange({ scope: 'user', location: 'agents' });
+  await h.settle();
+  assert.ok(h.all().some(n => n.children.includes('Installable · 1')));
+  assert.ok(h.all().some(n => n.children.includes('1 will run, 0 will be skipped')));
+  assert.equal(h.byText('Run batch').props.disabled, false, '切换到未安装的 Shared Agent 后按钮恢复可用');
 });
