@@ -39,7 +39,18 @@ export async function checkRepositoryLayout(row, css) {
       });
       document.querySelector('output').textContent = JSON.stringify(results);
       </script>`, "utf8");
-    const output = execFileSync(browser, ["--headless=new", "--disable-background-networking", "--no-first-run", `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", pathToFileURL(path).href],
+    const args = [
+      "--headless=new",
+      "--disable-gpu",
+      "--disable-background-networking",
+      "--no-first-run",
+      // Ubuntu 24.04 CI 默认禁用非特权 user namespace，Linux 无头测量需关闭沙箱。
+      ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+      `--user-data-dir=${join(dir, "profile")}`,
+      "--dump-dom",
+      pathToFileURL(path).href,
+    ];
+    const output = execFileSync(browser, args,
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20000, windowsHide: true });
     const results = JSON.parse(output.match(/<output>(\[.*?\])<\/output>/)[1]);
     assert.equal(results.length, 2);
