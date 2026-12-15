@@ -76,7 +76,7 @@ dsh plugin --profile web add @michengai/dsh-skills-manager@latest --registry=htt
 
 Restart DSH, refresh the page, and open **Settings → Skills**. To update, update in the host plugin manager or run the installation command again.
 
-- Plugin `1.5.14` is tested with DeepSeek Harness `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`.
+- Plugin `1.5.15` is tested with DeepSeek Harness `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`.
 - Host compatibility: DeepSeek Harness `0.2.2-rc.1` through `0.3.x` (`>=0.2.2-rc.1 <0.4.0-0`), forwards-compatible with subsequent `0.3.x` releases without requiring routine plugin version bumps. Legacy versions and breaking changes in the `0.4.0` generation are rejected by the version gate. If you still use a `0.1.x` host, install plugin `1.1.23`; if you use a `0.2.0.x` or `0.2.1.x` host, install plugin `1.4.12` instead of `@latest`.
 - **Reverse proxy deployment**: Supports hosting DSH behind prefix-stripping reverse proxies (e.g. `/app/dsh/`). API and update endpoints resolve against the page base URI (`document.baseURI`).
 
@@ -107,7 +107,7 @@ Native configuration options are available:
 | **Organize categories** | Click **New category** within a source (supporting up to 64 chars with tooltips for long names), adjust category order with **Move up/down** or **Sort by name**, and drag the grab handle (`⋮⋮`) to reorder or move skills across categories. Toggling a category turns all its member skills on or off. |
 | **Create & import** | Click **Create skill…** or **Import skill…** under the ➕ menu in the header. Select destination scope (User directory or a registered workspace project) and path. |
 | **Discover & install** | Open the **Discover** tab to browse trending ClawHub skills or search the skills.sh catalog, or click **Add repository** to subscribe to a public GitHub repo. |
-| **Update repository skills** | Click **Refresh**, inspect file diffs with **Review update**, and confirm to update with an automated backup. |
+| **Update repository skills** | Click **Check updates**, inspect file diffs via **Review update** in the top summary panel or repository row (or use **Update all**), and confirm to update with an automated backup. |
 | **Roll back updates** | Click **Restore previous version** on skills with backup history, preview changes, and confirm rollback. |
 | **Recover deletions** | Open **Trash** to restore accidentally deleted DSH skills with their original locations preserved. |
 
@@ -127,7 +127,7 @@ The repository view does not move skill files; individual skill controls remain 
    - Scans and searches only the selected workspace; project copies take precedence over global counterparts; open **Source folders…** from the header ➕ menu to register custom read-only directories for that workspace.
 3. **Discover**
    - **Public Catalogs**: Direct integration with ClawHub and skills.sh to find and install popular community skills;
-   - **GitHub Repositories**: Subscribe to public repositories, scan skill lists, preview diffs, and install copies with local edit protections.
+   - **GitHub Repositories**: Subscribe to public repositories, scan skill lists, view branch/commit/subdirectory metadata and GitHub star counts with clickable repository links, preview diffs, and install copies with local edit protections.
 4. **Trash**
    - Soft-delete buffer for DSH and Shared Agent skills, preserving provenance and install destinations.
    - Deleted skills can be restored anytime with a single click.
@@ -149,7 +149,7 @@ The DeepSeek Harness loader enforces strict identifier policies:
 
 ### Repository & Installation Boundaries
 
-- Repository **Refresh** checks subscribed skill contents without replacing local files; to update the plugin itself, update in the host plugin manager or run the installation command again.
+- Repository **Check updates** checks subscribed skill contents without replacing local files; to update the plugin itself, update in the host plugin manager or run the installation command again.
 - Repository installation can target user DSH skills, Shared Agent (`~/.agents/skills`, overridable via `DSH_AGENTS_HOME`), or `<project>/.dsh/skills` for registered workspaces. Unsafe paths and external agent roots (Codex, Claude) are locked against writes.
 - All repository sources are fetched through Git on demand: only directories containing `SKILL.md` are downloaded, so README images and other unrelated assets are skipped (a subdirectory narrows the scope further). Without a usable local Git, repositories cannot be added and the plugin asks you to install Git.
 - Local edits are detected and require explicit confirmation before overwriting; backup history is preserved for rollback.

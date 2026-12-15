@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.15] - 2026-12-15
+
+### GitHub Repository Row Metadata, Stars, and Updatable Skills Summary
+
+- **Compact repository version metadata, resolved default branch, and GitHub stars**: repository rows in **Discover** -> **Git repositories** now display the active branch (resolving the real default branch instead of a generic placeholder), short commit hash, optional subdirectory, and GitHub star count in a single metadata line without clipping the star badge on narrow rows or long branch names (#109).
+- **Clickable repository links and sharper brand icon**: GitHub repository titles now open the corresponding repository, branch, or subdirectory directly in a new tab without collapsing the row, with safe handling for subdirectory names containing special characters and an aligned GitHub brand icon (#109).
+- **Non-blocking star updates and preserved metadata**: checking repository updates returns scan results immediately without waiting for GitHub star requests, preserves previously fetched branch names and star counts when transient network errors occur, and pauses briefly before retrying failed star lookups.
+- **Promoted Check updates button and collapsible Updates summary panel**: the **Check updates** action now stands out as a primary toolbar button, and available updates appear in a collapsible summary panel filtered by your current search, source, and status selections, showing distinct skill counts and installed copy locations with direct **Review update** and **Update all** actions (#109).
+
 ## [1.5.14] - 2026-12-15
 
 ### Bulk Secondary Install & Preflight Conflict Detection for Subscribed Repository Skills

@@ -11,7 +11,7 @@ process.env.USERPROFILE = join(sandbox, "user");
 process.env.HOME = join(sandbox, "user");
 
 const { githubSlugOf, fetchGitHubStars } = await import("../lib/repository-stars.js");
-const { repositoryBranchName, repositoryStars, repositoryVersionLabel } = await import("../src/repository-ui.ts");
+const { repositoryBranchName, repositoryStars, repositoryVersionParts } = await import("../src/repository-ui.ts");
 const { createRepositoryManager } = await import("../lib/repositories.js");
 
 let passed = 0, failed = 0;
@@ -53,10 +53,10 @@ eq(repositoryStars({ stars: 7 }), 7, "合法星标");
 eq(repositoryStars({ stars: null }), null, "null 视为无星标");
 eq(repositoryStars({}), null, "缺失视为无星标");
 eq(repositoryStars({ stars: 1.5 }), null, "非整数不渲染");
-eq(repositoryVersionLabel({ defaultBranch: "main", commit: "a".repeat(40), subdirectory: "skills" }, "未扫描"), "main · aaaaaaa · skills", "默认分支不再加前缀：main · hash · 子目录");
-eq(repositoryVersionLabel({ ref: "dev", defaultBranch: "main", commit: "b".repeat(40) }, "未扫描"), "dev · bbbbbbb", "显式 ref 优先且不带子目录");
-eq(repositoryVersionLabel({ commit: null }, "未扫描"), "未扫描", "分支与提交都未知时只留占位文案");
-ok(!repositoryVersionLabel({ defaultBranch: "main", commit: "c".repeat(40) }, "未扫描").includes("默认分支"), "标签里不再出现「默认分支」字样");
+assert.deepEqual(repositoryVersionParts({ defaultBranch: "main", commit: "a".repeat(40), subdirectory: "skills" }, "未扫描"), ["main", "aaaaaaa", "skills"], "默认分支不再加前缀：main / hash / 子目录");
+assert.deepEqual(repositoryVersionParts({ ref: "dev", defaultBranch: "main", commit: "b".repeat(40) }, "未扫描"), ["dev", "bbbbbbb"], "显式 ref 优先且不带子目录");
+assert.deepEqual(repositoryVersionParts({ commit: null }, "未扫描"), ["未扫描"], "分支与提交都未知时只留占位文案");
+ok(!repositoryVersionParts({ defaultBranch: "main", commit: "c".repeat(40) }, "未扫描").join(" ").includes("默认分支"), "分段里不再出现「默认分支」字样");
 
 // 4. 刷新链路：星标写入状态、TTL 内复用、拉取失败不影响刷新。
 const tree = { "skills/pdf/SKILL.md": "---\nname: pdf\ndescription: PDF 文档\n---\n正文\n" };

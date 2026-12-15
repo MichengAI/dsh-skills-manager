@@ -236,10 +236,6 @@ export function repositoryVersionParts(repo: { ref?: string | null; defaultBranc
   return [repositoryBranchName(repo), commit, repo.subdirectory || ""].filter(Boolean);
 }
 
-/** 发现页仓库行的版本标签：分支名 · 短提交 · 子目录，分支未知时只保留提交。 */
-export function repositoryVersionLabel(repo: { ref?: string | null; defaultBranch?: string | null; commit?: string | null; subdirectory?: string | null }, notScanned: string): string {
-  return repositoryVersionParts(repo, notScanned).join(" · ");
-}
 
 export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination, api, headers, translateError, getLocale, IconLoading, IconRefresh }: Dependencies) {
   const h = react.createElement;
@@ -1438,7 +1434,12 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       const open = expanded[repo.id] === undefined ? !!search || !!status : expanded[repo.id];
       // 分支名、扫描版本与子目录合成一项；分支未知时只显示提交，不再用「默认分支」占位。
       const branchLabel = branchLabelOf(repo);
-      const versionLabel = repositoryVersionLabel(repo, t("repo.notScanned"));
+      const versionParts = repositoryVersionParts(repo, t("repo.notScanned"));
+      const versionNodes: React.ReactNode[] = [];
+      versionParts.forEach((part, index) => {
+        if (index) versionNodes.push(versionSeparator("sep-" + index));
+        versionNodes.push(part);
+      });
       const versionTitle = [branchLabel, repo.commit || t("repo.notScanned"), repo.subdirectory].filter(Boolean).join(" · ");
       const repoStars = repositoryStars(repo);
 
@@ -1491,7 +1492,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
             h("span", { className: "dssm-count" }, t(skills.length === 1 ? "repo.skillCount.one" : "repo.skillCount.other", { count: skills.length })),
             h("span", { className: "dssm-source-path", title: versionTitle, onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
               h("span", { className: "dssm-repo-meta" },
-                h("span", { className: "dssm-repo-version" }, versionLabel),
+                h("span", { className: "dssm-repo-version" }, versionNodes),
                 repoStars !== null ? versionSeparator("sep-stars") : null,
                 repoStars !== null ? starBadge(repoStars) : null)),
             h("div", { className: "dssm-bulk-repo", role: "group", "aria-label": t("repo.bulk.selectRepo", { name: repo.owner + "/" + repo.name }), onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
