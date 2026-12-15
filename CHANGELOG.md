@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.13] - 2026-12-15
+
+### DeepSeek Harness 0.3.0-rc.2 Host Compatibility
+
+- **Verification baseline moved to `0.3.0-rc.2`**: creating, importing, moving, scoping, and toggling skills now runs against DeepSeek Harness `0.3.0-rc.2`, preserving backward compatibility from `0.2.2-rc.1` onward (`>=0.2.2-rc.1 <0.4.0-0`);
+- **Support matrix streamlined**: compatibility verification now covers milestone hosts `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1`, and `0.3.0-rc.2`, removing intermediate alpha releases from routine checks, with all localized READMEs updated.
+
 ## [1.5.12] - 2026-12-14
 
 ### Per-Workspace Custom Read-Only Skill Directories
