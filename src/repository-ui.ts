@@ -1591,7 +1591,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const bulkBar = subsource === 'github' && selectionCount > 0 ? h('div', { className: 'dssm-bulk-bar', role: 'toolbar', 'aria-label': t('repo.bulk.toolbar') },
       h('span', { className: 'dssm-bulk-count' }, t('repo.bulk.selected', { count: selectionCount })),
       h('span', { className: 'dssm-bulk-count' }, t('repo.bulk.scope')),
-      selection.installTargets.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.install, onClick: () => openBulkInstall() }, t('repo.bulk.install', { count: bulkEligible.install })) : null,
+      bulkEligible.install > 0 ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled, onClick: () => openBulkInstall() }, t('repo.bulk.install', { count: bulkEligible.install })) : null,
       selection.copies.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.update, onClick: () => openBulkCopies('update') }, t('repo.bulk.update', { count: bulkEligible.update })) : null,
       selection.copies.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.uninstall, onClick: () => openBulkCopies('uninstall') }, t('repo.bulk.uninstall', { count: bulkEligible.uninstall })) : null,
       selection.copies.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.rollback, onClick: () => openBulkCopies('rollback') }, t('repo.bulk.rollback', { count: bulkEligible.rollback })) : null,

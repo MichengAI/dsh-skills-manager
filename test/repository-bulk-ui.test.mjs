@@ -389,9 +389,45 @@ test('issue 115: conflict without tracked copies and invalid skills remain non-i
   h.find(n => n.type === 'host-checkbox' && n.props.label === 'Select skill broken-skill').props.onChange(true);
   await h.settle();
   assert.ok(h.byText('Uninstall 1'));
-  const installBtn = h.byText('Install 0');
-  if (installBtn) assert.equal(installBtn.props.disabled, true, '无效技能不得允许批量安装');
+  assert.equal(h.byText('Install 0'), undefined, '仅选无效技能副本时不应渲染禁用的 Install 0 按钮');
   assert.equal(h.byText('Install 1'), undefined);
+});
+
+test('issue 115: selecting a single copy of a multi-copy skill still triggers deduplicated bulk install', async () => {
+  const workspaces = [
+    { name: 'Workspace A', projectRoot: '/ws-a', registeredPaths: ['/ws-a'], available: true },
+    { name: 'Workspace B', projectRoot: '/ws-b', registeredPaths: ['/ws-b'], available: true },
+  ];
+  const multiCopy = {
+    ...skill('alpha'),
+    status: 'installed',
+    installations: [
+      { installedRoot: 'dsh', tracked: true, canUninstall: true, canRollback: false },
+      { installedRoot: 'dsh', installedWorkspace: '/ws-a', tracked: true, canUninstall: true, canRollback: false },
+    ],
+  };
+  const h = harness([multiCopy], { workspaces, destinationPayloadValue: { workspace: '/ws-b' } });
+  h.setHandler(async (path, options) => path.endsWith('/installMany') ? { results: JSON.parse(options.body).items.map(item => ({ ...item, ok: true })) } : {});
+  await h.settle();
+  h.find(n => n.type === 'button' && n.props['aria-expanded'] === false).props.onClick();
+  await h.settle();
+
+  const copyBoxes = h.all().filter(n => n.type === 'host-checkbox' && n.props.label?.startsWith('Select location ') && n.props.label.endsWith(' for alpha'));
+  assert.equal(copyBoxes.length, 2, '应渲染两个副本复选框');
+  copyBoxes[1].props.onChange(true);
+  await h.settle();
+
+  assert.ok(h.byText('Uninstall 1'));
+  assert.ok(h.byText('Check updates 1'));
+  const installBtn = h.byText('Install 1');
+  assert.ok(installBtn, '只勾选多副本技能中的单个副本时，仍应提供 Install 1');
+  installBtn.props.onClick();
+  await h.settle();
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+
+  const items = h.calls.filter(c => c.path.endsWith('/installMany')).flatMap(c => c.body.items);
+  assert.deepEqual(items, [{ id: 'r', path: 'alpha' }]);
 });
 
 test('issue 115: failed secondary batch install of an already-installed skill remains retryable', async () => {
@@ -404,8 +440,14 @@ test('issue 115: failed secondary batch install of an already-installed skill re
     status: 'installed',
     installations: [{ installedRoot: 'dsh', installedWorkspace: '/ws-a', tracked: true, canUninstall: true, canRollback: false }],
   };
+  let attempt = 0;
   const h = harness([installedInA], { workspaces, destinationPayloadValue: { workspace: '/ws-b' } });
-  h.setHandler(async path => path.endsWith('/installMany') ? { results: [{ id: 'r', path: 'alpha', ok: false, error: 'boom', code: 'error.repo.network' }] } : {});
+  h.setHandler(async (path, options) => {
+    if (!path.endsWith('/installMany')) return {};
+    attempt++;
+    if (attempt === 1) return { results: [{ id: 'r', path: 'alpha', ok: false, error: 'boom', code: 'error.repo.network' }] };
+    return { results: JSON.parse(options.body).items.map(item => ({ ...item, ok: true })) };
+  });
   await h.settle();
   await selectAll(h);
   h.byText('Install 1').props.onClick();
@@ -419,4 +461,14 @@ test('issue 115: failed secondary batch install of an already-installed skill re
   await h.settle();
   assert.ok(h.find(n => n.type === 'modal'), '二次批量安装失败后应允许重新打开预检弹窗重试');
   assert.equal(h.all().some(n => n.children.includes(h.t('repo.bulk.nothingToRetry'))), false);
+
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+  const installCalls = h.calls.filter(c => c.path.endsWith('/installMany'));
+  assert.equal(installCalls.length, 2, '点击重试后再次执行应真正发出第二次 /installMany 请求');
+  assert.deepEqual(installCalls[1].body, { items: [{ id: 'r', path: 'alpha' }], workspace: '/ws-b' });
+  assert.ok(
+    h.all().some(n => n.children.some(c => typeof c === 'string' && c.includes('Batch finished: 1 succeeded · 0 failed · 0 skipped · 0 not run'))),
+    '第二次重试执行后应展示成功结果'
+  );
 });
