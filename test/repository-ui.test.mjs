@@ -272,7 +272,9 @@ assert.equal(find(n => n.props["aria-label"] === "repo.search").type, Input, "�
 const toolbar = find(n => n.props.className === "dssm-filters");
 assert.ok(toolbar, "仓库筛选和搜索必须复用全局技能的同一个 dssm-filters 工具栏");
 assert.deepEqual(toolbar.children.map(n => n.props.className), ["dssm-source-filter", "dssm-status-filter", "dssm-search", "dssm-filter-actions"], "筛选在左、搜索居中、图标操作紧跟搜索");
-assert.ok(toolbar.children[3].children.every(button => button.children.length === 0 && button.props.icon && button.props.title === button.props["aria-label"]), "发现技能仓库操作按钮与搜索同排且仅显示带悬停提示的图标");
+const [refreshAction, ...repoIconActions] = toolbar.children[3].children;
+assert.ok(refreshAction.children.length >= 1 && refreshAction.props["aria-label"] === "repo.checkUpdates", "检查更新为 icon+文字主按钮");
+assert.ok(repoIconActions.every(button => button.children.length === 0 && button.props.icon && button.props.title === button.props["aria-label"]), "添加/管理仍为带悬停提示的图标");
 assert.equal(toolbar.children[0].children[0].type, OfficialSelect);
 assert.equal(toolbar.children[0].children[0].props.label, "repo.all");
 assert.deepEqual(toolbar.children[0].children[0].props.options, [{ value: "", label: "repo.all" }, { value: "one", label: "example/skills" }]);
@@ -283,11 +285,11 @@ assert.equal(toolbar.children[2].type, Input);
 assert.equal(toolbar.children[2].props.allowClear, true, "保留搜索清空按钮");
 for (const action of toolbar.children[3].children) {
   assert.equal(action.props.variant, "outline", "发现页搜索旁按钮与技能行同为带框样式");
-  assert.equal(action.props.className, "dssm-icon-action", "发现页搜索旁按钮复用技能行边框样式");
-  assert.equal(action.props.style.backgroundColor, undefined, "发现页搜索旁按钮不设置强调底色");
-  assert.equal(action.props.style.width, 22, "发现页搜索旁按钮与技能行同尺寸");
-  assert.equal(action.props.style.color, undefined, "发现页搜索旁按钮不内联强调色");
+  assert.equal(action.props.style?.backgroundColor, undefined, "发现页搜索旁按钮不设置强调底色");
+  assert.equal(action.props.style?.color, undefined, "发现页搜索旁按钮不内联强调色");
+  if (action.props.className === "dssm-icon-action") assert.equal(action.props.style.width, 22, "图标按钮与技能行同尺寸");
 }
+assert.equal(toolbar.children[3].children[0].props.className, "dssm-refresh-action", "检查更新主按钮独立样式");
 assert.equal(ui.content.children.some(n => n.props?.className === "dssm-search"), false, "搜索不再独占工具栏外的一行");
 const selectSubsource = async (key) => {
   const sourceButton = find(n => n.props.className?.includes("dssm-subsource-btn") && n.children.some(child => typeof child === "string" && child.includes(key)));

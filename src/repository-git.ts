@@ -462,6 +462,18 @@ export async function probeGitRemote(
   }
 }
 
+/**
+ * 从 `git ls-remote --symref <url> HEAD` 的输出里取默认分支名。
+ * 输出首行形如 `ref: refs/heads/main	HEAD`；取不到（远端没有 symref）返回 null。
+ */
+export function parseSymrefHead(stdout: string): string | null {
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const match = /^ref:\s+refs\/heads\/(.+?)\s+HEAD$/.exec(line.trim());
+    if (match) return match[1];
+  }
+  return null;
+}
+
 const SKILL_DOC_SUFFIX = "/SKILL.md";
 /** 仓库里一个技能都没有时使用的规则：匹配不到任何路径，避免为「没有技能」下载整库。 */
 const EMPTY_CHECKOUT_PATTERN = "/.dsh-skills-manager-empty/**";
@@ -562,7 +574,7 @@ export async function fetchGitRepository(
   repo: RepositorySource,
   destinationDir: string,
   options: GitFetchOptions = {}
-): Promise<{ commit: string }> {
+): Promise<{ commit: string; defaultBranch: string | null }> {
   const signal = options.signal;
   if (signal?.aborted) throw abortedRepoFailure();
   const maxBytes = options.maxBytes ?? 2 * 1024 * 1024 * 1024;
@@ -570,6 +582,7 @@ export async function fetchGitRepository(
   const timeoutMs = options.timeoutMs ?? 900_000;
   const deadline = Date.now() + timeoutMs;
   const gitBinary = options.gitBinary || "git";
+  let defaultBranch: string | null = null;
   const remainingTimeout = () => {
     if (signal?.aborted) throw abortedRepoFailure();
     const remain = deadline - Date.now();
@@ -587,6 +600,16 @@ export async function fetchGitRepository(
     await runGit(["init", "-q"], destinationDir, remainingTimeout());
     // 按需取回 blob 需要具名远端，因此这里不能用 fetch <url> 的无远端写法。
     await runGit(["remote", "add", "origin", repoUrl], destinationDir, remainingTimeout());
+
+    // 只为了界面显示分支名：多一次很轻的 ls-remote，失败不阻断拉取。
+    if (!repo.ref) {
+      try {
+        const { stdout: symrefOut } = await runGit(["ls-remote", "--symref", "--", "origin", "HEAD"], destinationDir, remainingTimeout());
+        defaultBranch = parseSymrefHead(symrefOut);
+      } catch (err) {
+        if (isAbortedError(err, signal) || (err as CodedError)?.code === "error.repo.noGit") throw err;
+      }
+    }
 
     const refsToTry = ref === "HEAD" ? ["HEAD"] : [`refs/heads/${ref}`, `refs/tags/${ref}`, ref];
     let fetched = false;
@@ -660,7 +683,7 @@ export async function fetchGitRepository(
       throw failure("仓库超过大小限制", "error.repo.tooLarge", { limit: maxBytes, actual: totalSize });
     }
 
-    return { commit };
+    return { commit, defaultBranch };
   } catch (err) {
     await rmWithRetry(destinationDir).catch(() => undefined);
     throw err;

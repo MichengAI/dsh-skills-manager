@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { createTestFetchBridge } from "./fixtures/test-fetch-server.mjs";
 
 const temporary = await mkdtemp(join(tmpdir(), "dssm-sidebar-test-"));
+const packageName = JSON.parse(
+  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+).name;
 process.env.DSH_HOME = join(temporary, "home");
 process.env.DSH_AGENTS_HOME = join(temporary, "agents");
 process.env.HOME = process.env.USERPROFILE = join(temporary, "user");
@@ -214,7 +217,7 @@ try {
   // 执行 bundle config 注入
   slotInjections.get("plugins.bundle.config")();
   assert.ok(slotRegistrations.has("plugins.bundle.config"));
-  assert.equal(slotRegistrations.get("plugins.bundle.config").meta.key, "@michengai/dsh-skills-manager");
+  assert.equal(slotRegistrations.get("plugins.bundle.config").meta.key, packageName);
 
   // 触发 sidebar.panellist 槽位注入（代表宿主支持侧边栏）
   assert.ok(slotInjections.has("sidebar.panellist"));
