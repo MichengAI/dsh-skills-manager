@@ -714,6 +714,12 @@ function apply(ctx: HostContext, config?: PluginConfig) {
       fetch: (req) => runFetch(() => enqueueMutation(() => repositories.list()), undefined, req.method === "HEAD"),
     },
     {
+      // 只读查询，无入参，返回是否还有任务及各仓库的 id 和星标数。
+      path: `${API_PREFIX}/repositories/stars`,
+      methods: ["GET"],
+      fetch: () => runFetch(() => repositories.stars()),
+    },
+    {
       path: `${API_PREFIX}/clawhub/list`,
       methods: ["GET"],
       fetch: (req) => {

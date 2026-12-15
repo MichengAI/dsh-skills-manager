@@ -6,6 +6,7 @@ mock.timers.enable({ apis: ["setTimeout"] });
 import { readFile } from "node:fs/promises";
 import { createRepositoryUI, repositoryLocales } from "../src/repository-ui.ts";
 import { createDestinationKit, destinationLocales } from "../src/destination-picker.ts";
+import { checkRepositoryLayout } from "./fixtures/repository-layout.mjs";
 let values = [], cursor = 0, effects = [], dependencies = [], cleanups = [];
 let active = true;
 function flushEffects() { effects.splice(0).forEach(({ i, fn }) => { cleanups[i]?.(); cleanups[i] = fn(); }); }
@@ -20,7 +21,7 @@ const react = {
   useRef(initial) { const i = cursor++; return values[i] || (values[i] = { current: initial }); },
   useEffect(fn, deps) { const i = cursor++; if (!dependencies[i] || deps.some((v, n) => dependencies[i][n] !== v)) { effects.push({ i, fn }); dependencies[i] = deps; } },
 };
-const repos = [{ id: "one", owner: "example", name: "skills", skills: [
+const repos = [{ id: "one", owner: "example", name: "skills", subdirectory: "skills/c#/a%2Fb/中文 目录", ref: "feature/" + "long-branch-".repeat(8), skills: [
   { path: "skills/pdf", name: "pdf", description: "PDF 文档", status: "available", installedRoot: null, canUninstall: false },
   { path: "skills/docx", name: "docx", description: "Word 文档", status: "conflict", installedRoot: null, canUninstall: false },
 ] }];
@@ -88,10 +89,16 @@ let mockCatalogCopies = [
 ];
 let mockCatalogUnknownIds = [], mockCatalogWarnings = [];
 let holdCatalogPath = "", pendingCatalog = [];
+let starsPending = true;
 const api = async (path, options) => {
   if (holdCatalogPath && path.startsWith(holdCatalogPath)) return new Promise(resolve => pendingCatalog.push({ path, signal: options?.signal, resolve }));
   const body = options?.body ? JSON.parse(options.body) : undefined;
   calls.push({ path, body });
+  if (path === "/repositories/stars") {
+    starsPending = false;
+    repos[0].stars = 42;
+    return { starsPending, repositories: [{ id: "one", stars: 42 }] };
+  }
   if (path === "/repositories" && failRepositoryList) throw new Error("目录列表刷新失败");
   if (path.startsWith("/clawhub/")) return (await catalogFetch("http://localhost" + path)).json();
   if (path.startsWith("/skills-sh/search")) {
@@ -165,7 +172,7 @@ const api = async (path, options) => {
   if (path.endsWith("/preview")) return { token: "checked", commit: "a".repeat(40), localModified: true, changes: [{ kind: "modified", path: "SKILL.md" }] };
   if (path.endsWith("/update") || path.endsWith("/rollback")) repos[0].skills[0].status = "installed";
   // 每次返回独立快照，安装/卸载必须真正 reload 才能改变 UI。
-  return structuredClone({ repositories: repos, installRoots, catalogInstalls: mockCatalogInstalls, catalogCopies: mockCatalogCopies, catalogUnknownIds: mockCatalogUnknownIds, catalogWarnings: mockCatalogWarnings });
+  return structuredClone({ repositories: repos, starsPending, installRoots, catalogInstalls: mockCatalogInstalls, catalogCopies: mockCatalogCopies, catalogUnknownIds: mockCatalogUnknownIds, catalogWarnings: mockCatalogWarnings });
 };
 const Input = Object.assign(() => {}, { TextArea: Symbol("官方只读说明框") });
 const Button = Symbol("官方按钮");
@@ -290,9 +297,36 @@ for (const action of toolbar.children[3].children) {
   if (action.props.className === "dssm-icon-action") assert.equal(action.props.style.width, 22, "图标按钮与技能行同尺寸");
 }
 assert.equal(toolbar.children[3].children[0].props.className, "dssm-refresh-action", "检查更新主按钮独立样式");
-assert.match(repoSource, /\.dssm-repo-source-head \.dssm-source-toggle\{flex:none/, "仓库折叠样式只作用于仓库行");
-assert.match(repoSource, /\.dssm-repo-version\{[^}]*align-items:center/, "分隔点与版本文字垂直居中");
-assert.match(repoSource, /\.dssm-repo-stars\{[^}]*gap:[1-9]/, "星标图标和数字保留间距");
+const repoLink = find(n => n.props.className === "dssm-source-link");
+assert.equal(repoLink.props.href, `https://github.com/example/skills/tree/${repos[0].ref}/skills/c%23/a%252Fb/%E4%B8%AD%E6%96%87%20%E7%9B%AE%E5%BD%95`);
+mock.timers.tick(1000);
+await settle();
+const badge = find(n => n.props.className === "dssm-repo-stars");
+assert.equal(badge?.props.role, "img");
+assert.match(badge.props["aria-label"], /repo\.catalog\.stars.*42/);
+mock.timers.tick(5000);
+await settle();
+assert.equal(countCalls("/repositories/stars"), 1, "星标完成后停止请求");
+assert.equal(countCalls("/repositories"), 1, "后台查询不重新扫描安装目录");
+const repoHead = find(n => n.props.className === "dssm-source-head dssm-repo-source-head");
+await checkRepositoryLayout(repoHead, find(n => n.type === "style").children[0]);
+// 列表在旧查询尚未返回时刷新，旧请求必须取消且不能影响新一轮同步。
+holdCatalogPath = "/repositories/stars";
+starsPending = true;
+await clickNode(refreshAction);
+mock.timers.tick(1000);
+await settle();
+const previousStars = pendingCatalog.pop();
+await click("repo.refresh");
+assert.equal(previousStars.signal.aborted, true, "重新加载列表取消旧星标查询");
+previousStars.resolve({ starsPending: false, repositories: [{ id: "one", stars: 99 }] });
+await settle();
+assert.match(find(n => n.props.className === "dssm-repo-stars").props["aria-label"], /42$/);
+mock.timers.tick(1000);
+await settle();
+const currentStars = pendingCatalog.pop();
+holdCatalogPath = "";
+starsPending = false;
 assert.equal(ui.content.children.some(n => n.props?.className === "dssm-search"), false, "搜索不再独占工具栏外的一行");
 const selectSubsource = async (key) => {
   const sourceButton = find(n => n.props.className?.includes("dssm-subsource-btn") && n.children.some(child => typeof child === "string" && child.includes(key)));
@@ -305,6 +339,8 @@ const sourceButtons = () => all().filter(n => n.props.className?.includes("dssm-
 assert.deepEqual(sourceButtons().map(n => n.children.join("")), ["repo.subsource.github (1)", "repo.subsource.clawhub", "repo.subsource.skillsh"], "ClawHub 来源紧跟 GitHub 排在第二位");
 assert.equal(catalogCalls.length, 0, "默认进入发现页不请求在线目录");
 await selectSubsource("repo.subsource.skillsh");
+assert.equal(currentStars.signal.aborted, true, "离开 Git 仓库时取消未完成的星标查询");
+currentStars.resolve({ starsPending: false, repositories: [] });
 assert.equal(catalogCalls.length, 0, "打开 skills.sh 来源不加载热门榜");
 assert.equal(skillshCalls.length, 0, "未输入关键词前不查询 skills.sh");
 assert.deepEqual(all().filter(n => n.props.className === "dssm-name"), [], "未查询时不显示静态或虚构技能数据");
@@ -789,6 +825,10 @@ await click("repo.refresh");
 assert.equal(rowAction("repo.uninstall").props.disabled, false, "有更新的已跟踪副本仍可卸载");
 assert.ok(rowAction("repo.rollback"), "卸载按钮不替代 rollback");
 const updatePanelItem = find(n => n.props.className === "dssm-upd-item");
+assert.equal(find(n => n.props.className === "dssm-upd-body").props["aria-label"], "repo.updPanel.title");
+const reviewLabel = nodes(updatePanelItem).find(n => isAction(n, "repo.review")).props["aria-label"];
+assert.match(reviewLabel, /repo\.review.*pdf/);
+assert.ok(reviewLabel.includes(nodes(updatePanelItem).find(n => n.props.className === "dssm-upd-loc").children[0]));
 await clickNode(nodes(updatePanelItem).find(n => isAction(n, "repo.review")));
 assert.deepEqual(calls.filter(c => c.path.endsWith("/preview")).at(-1).body, { id: "one", path: "skills/pdf", root: "dsh", rollback: false });
 dialog().props.onClose(); await settle();

@@ -6,10 +6,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { managerHomePath, resolveWorkspaceTarget, repositoryDestinations, trashRootPath, listTrash, restoreTrash as restoreSkillTrash, permanentlyDeleteTrash, parseSkillDoc, importUploadedSkill, deleteSkill, isSafeDeleteFailure, setSkillEnabled, readManagerState, state, createWorkspaceIndex, type indexRegisteredWorkspaces } from "./core.js";
 import { createRepositoryUpdater, fileIndex, signature, readSkillTree, repositoryInstallRoot, recordInstallRoot, selectInstallRecord, isRepositoryRootKey } from "./repository-updates.js";
 import { parseGitUrl, fetchGitRepository, probeGitRemote, abortedRepoFailure } from "./repository-git.js";
+import { githubSlugOf, type StarsSource } from "./repository-stars.js";
 import { estimateTokens, truncateCatalogDescription } from "./token-count.js";
 
 const STATE_LIMIT = 16 << 20;
 const STATE_READ_LIMIT = 64 << 20;
+const STAR_RETRY_MS = 5 * 60_000;
+const STAR_CONCURRENCY = 3;
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 function failure(message: string, code = "error.repo.invalid", params?: unknown) {
   return Object.assign(new Error(message), { code, statusCode: 400, ...(params && typeof params === "object" && !Array.isArray(params) ? { params } : {}) });
@@ -118,7 +121,7 @@ export function createRepositoryManager({
   maxTransientBytes?: number;
   gitTimeoutMs?: number;
   /** 拉取仓库星标；未注入时不展示星标，测试也不会触网。 */
-  starFetch?: (source: { owner: string; name: string; url?: string }, signal?: AbortSignal) => Promise<number | null>;
+  starFetch?: (source: StarsSource, signal?: AbortSignal) => Promise<number | null>;
   /** 星标缓存有效期，默认 6 小时。 */
   starsTtlMs?: number;
   log?: Log;
@@ -489,7 +492,7 @@ export function createRepositoryManager({
             }
           } catch { /* 缺失、未登记或不安全的位置不显示徽章，也不认领其他根的同名文件。 */ }
         }
-        return { installRoots: await repositoryDestinations(presetRoots), catalogInstalls: activeCatalogIds, catalogCopies,
+        return { starsPending: starJobs.size > 0, installRoots: await repositoryDestinations(presetRoots), catalogInstalls: activeCatalogIds, catalogCopies,
       catalogUnknownIds: [...new Set((data.catalogInstalls || []).flatMap(record => typeof record === "string" ? [record] : !record.root && !record.trashId ? [record.id] : []))].filter(id => !activeCatalogIds.includes(id)),
       catalogWarnings: [...catalogWarnings], repositories: data.repositories.map((repo) => ({ ...repo, skills: repo.skills.map((skill) => {
       const found = skills.some((s) => s.name.toLowerCase() === skill.name.toLowerCase() || s.declaredName?.toLowerCase() === skill.name.toLowerCase());
@@ -575,6 +578,61 @@ export function createRepositoryManager({
       return result;
   }
   const refreshVersions = new Map<string, number>();
+  // 只保留来源，不让排队的网络任务引用整个技能快照。移除再添加时相同 id 对应不同任务。
+  const starJobs = new Map<string, StarsSource>();
+  const waitingStars = new Set<string>();
+  let activeStars = 0;
+  signal?.addEventListener("abort", () => {
+    waitingStars.clear();
+    starJobs.clear();
+  }, { once: true });
+
+  async function updateStars(id: string, source: StarsSource) {
+    let stars: number | null;
+    try { stars = await starFetch!(source, signal); }
+    catch { stars = null; } // 网络失败只进入冷却期，保留最后一次成功的值。
+    if (isAborted() || starJobs.get(id) !== source) return;
+    await serialize(async () => {
+      const data = await read();
+      const current = data.repositories.find(repo => repo.id === id);
+      if (!current || isAborted() || starJobs.get(id) !== source) return;
+      const now = new Date().toISOString();
+      if (stars != null && Number.isSafeInteger(stars) && stars >= 0) {
+        current.stars = stars;
+        current.starsAt = now;
+        delete current.starsFailedAt;
+      } else {
+        current.starsFailedAt = now;
+      }
+      await write(data);
+    }, false, false);
+  }
+
+  function startStarJobs() {
+    for (const id of waitingStars) {
+      if (isAborted() || activeStars >= STAR_CONCURRENCY) break;
+      waitingStars.delete(id);
+      const source = starJobs.get(id)!;
+      activeStars++;
+      void updateStars(id, source).catch(() => {
+        console.warn("未能保存仓库星标缓存");
+      }).finally(() => {
+        if (starJobs.get(id) === source) starJobs.delete(id);
+        activeStars--;
+        startStarJobs();
+      });
+    }
+  }
+
+  function scheduleStars(repo: Repository) {
+    if (!starFetch || isAborted() || starJobs.has(repo.id) || !githubSlugOf(repo)) return;
+    const now = Date.now();
+    if (repo.stars != null && repo.starsAt && now - Date.parse(repo.starsAt) < starsTtlMs) return;
+    if (repo.starsFailedAt && now - Date.parse(repo.starsFailedAt) < STAR_RETRY_MS) return;
+    starJobs.set(repo.id, { owner: repo.owner, name: repo.name, ...(repo.url ? { url: repo.url } : {}) });
+    waitingStars.add(repo.id);
+    startStarJobs();
+  }
   return {
     installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { root?: unknown; workspace?: string } = {}) => serialize(async () => {
       const presetRoots = await fetchPresetRoots();
@@ -627,6 +685,11 @@ export function createRepositoryManager({
       return { name: intent.name, root: root.path };
     }),
     list: () => serialize(list),
+    // 仅查询已有星标，不触发出站请求或重新扫描安装目录。
+    stars: () => serialize(async () => {
+      const data = await read();
+      return { starsPending: starJobs.size > 0, repositories: data.repositories.map(({ id, stars }) => ({ id, stars })) };
+    }, false, false),
     trashSkill: (root: SkillRoot | undefined, name: string) => serialize(async () => {
       const data = await read();
       const records = root ? catalogCopies(data, root, name) : [];
@@ -744,6 +807,8 @@ export function createRepositoryManager({
       data.repositories = data.repositories.filter((r) => r.id !== id);
       await write(data);
       refreshVersions.set(id, (refreshVersions.get(id) || 0) + 1);
+      starJobs.delete(id);
+      waitingStars.delete(id);
 
       try {
         const dir = await cacheDirectory();
@@ -790,13 +855,6 @@ export function createRepositoryManager({
         }
         scanError = { code: error.code || "error.repo.invalid", error: error.message };
       }
-      // 星标只影响展示：按 TTL 复用缓存，拉取失败也保留上一次的值，绝不影响刷新结果。
-      let stars: number | null | undefined;
-      if (!scanError && starFetch && !isAborted()) {
-        const checkedAt = repo.starsAt ? Date.parse(repo.starsAt) : Number.NaN;
-        const stale = repo.stars == null || !Number.isFinite(checkedAt) || Date.now() - checkedAt >= starsTtlMs;
-        if (stale) stars = await starFetch({ owner: repo.owner, name: repo.name, ...(repo.url ? { url: repo.url } : {}) }, signal).catch(() => null);
-      }
       return serialize(async () => {
         const abortIfDisposed = async () => {
           if (!isAborted()) return;
@@ -828,10 +886,10 @@ export function createRepositoryManager({
           if (isAborted()) throw abortedRepoFailure();
           Object.assign(current, { skills, commit, refreshedAt: new Date().toISOString(), error: null });
           if (defaultBranch) current.defaultBranch = defaultBranch;
-          if (stars != null) Object.assign(current, { stars, starsAt: new Date().toISOString() });
         }
         await write(data);
         if (!current.error) {
+          scheduleStars(current);
           try { await pruneCache(current); }
           catch (caught) { const error = caught as CodedError; if (log) await log("repository.cache.cleanup.failed", { repository: current.id, error: error.message }); else console.warn("仓库旧缓存未清理：" + error.message); }
         }

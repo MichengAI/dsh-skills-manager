@@ -43,7 +43,7 @@ export const repositoryLocales = {
     "repo.installDestination": "安装位置", "repo.rootDsh": "DSH skills", "repo.rootAgents": "Shared Agent", "repo.rootDshHint": "仅供 DSH 使用，路径以当前 DSH_HOME 为准。", "repo.rootExternalHint": "使用该目录的其他 Agent 也能读取此技能。", "repo.installLocationsHint": "用户目录可选 DSH skills 或 Shared Agent；已登记项目仅写入 .dsh/skills。选择器显示实际路径。缺少的目录会在确认安装后创建。不安全的路径不可选。",
     "repo.uninstall": "卸载", "repo.confirmUninstall": "移至回收站", "repo.uninstallHint": "仅将此仓库已跟踪的安装副本移至回收站，包括本地修改。之后可在回收站恢复。", "repo.uninstallExternalWarning": "卸载该技能也会影响使用所选目录的其他 Agent。", "repo.uninstalling": "卸载中…", "repo.uninstallProgress": "正在将已安装的技能移至回收站，请稍候…", "repo.uninstallSuccess": "技能已移至回收站，可在回收站恢复。",
     "repo.empty": "还没有技能仓库，添加一个 Git 仓库开始。", "repo.noSkills": "没有匹配的技能。可刷新仓库或调整筛选。",
-    "repo.url": "仓库地址", "repo.urlPlaceholder": "owner/repo 或完整 Git 地址", "repo.ref": "分支或标签（可选）", "repo.directory": "技能子目录（可选）", "repo.defaultBranch": "留空使用默认分支", "repo.defaultBranchLabel": "默认分支", "repo.directoryHint": "例如 skills，留空扫描整个仓库", "repo.skillCount.one": "{count} 个技能", "repo.skillCount.other": "{count} 个技能",
+    "repo.url": "仓库地址", "repo.urlPlaceholder": "owner/repo 或完整 Git 地址", "repo.ref": "分支或标签（可选）", "repo.directory": "技能子目录（可选）", "repo.defaultBranch": "留空使用默认分支", "repo.directoryHint": "例如 skills，留空扫描整个仓库", "repo.skillCount.one": "{count} 个技能", "repo.skillCount.other": "{count} 个技能",
     "repo.remove": "移除仓库", "repo.removeHint": "仅移除仓库订阅，已安装的技能会保留。", "repo.removeConfirm": "确认移除", "repo.cancel": "取消", "repo.close": "关闭", "repo.loading": "处理中…", "repo.success": "操作完成", "repo.installHint": "技能可能包含脚本，请先查看说明并确认信任来源。安装会保留资源文件，不会执行脚本。", "repo.commit": "扫描版本", "repo.notScanned": "尚未扫描", "repo.updated": "上次刷新", "repo.copyBody": "复制正文", "repo.copied": "已复制", "repo.copyFailed": "复制失败",
     "error.repo.tooLarge": "仓库超过大小限制，请选择较小的技能仓库。", "error.repo.transientTooLarge": "仓库临时下载体积过大（包含 Git 历史对象），请选择较小的技能仓库。", "error.repo.disk": "磁盘剩余空间不足，无法检出该仓库。请清理磁盘空间后重试。", "error.repo.noGit": "未检测到 Git 命令行工具，请先安装 Git 后重试。", "error.repo.installState": "技能文件已保留，但来源状态未确认。请恢复磁盘写入后重新打开仓库页，系统会校验文件并恢复记录。", "error.repo.capacity": "安装来源状态超过 16 MiB。请先清理不需要的回收记录或旧身份，仍有效的安装副本会保留。",
     "error.repo.invalid": "仓库地址、路径或内容无效，请检查输入及仓库大小。", "error.repo.network": "仓库访问失败，请检查网络或稍后重试。上次列表已保留。", "error.repo.aborted": "插件已停用，仓库拉取已中止。", "error.repo.state": "仓库状态文件损坏或无法读取，请保留文件并修复后重试。", "error.repo.conflict": "同名技能已存在或安装失败，本地文件未被覆盖。", "error.repo.enableState": "技能文件已撤销，但启用状态无法写入。请恢复磁盘写入后重试安装。",
@@ -78,7 +78,7 @@ export const repositoryLocales = {
     "repo.installDestination": "Installation destination", "repo.rootDsh": "DSH skills", "repo.rootAgents": "Shared Agent", "repo.rootDshHint": "For DSH only. The path uses your current DSH_HOME.", "repo.rootExternalHint": "Other agents using this directory can read this skill too.", "repo.installLocationsHint": "User directories offer DSH skills or Shared Agent; registered projects write only to .dsh/skills. The chooser shows actual paths. Missing directories are created after confirmation. Unsafe paths cannot be selected.",
     "repo.uninstall": "Uninstall", "repo.confirmUninstall": "Move to Trash", "repo.uninstallHint": "Move only this repository’s tracked installed copy, including local edits, to Trash. You can restore it from Trash later.", "repo.uninstallExternalWarning": "Uninstalling this skill also affects other agents that use the selected directory.", "repo.uninstalling": "Uninstalling…", "repo.uninstallProgress": "Moving the installed skill to Trash. Please wait…", "repo.uninstallSuccess": "Skill moved to Trash. You can restore it from Trash.",
     "repo.empty": "No repositories yet. Add a Git repository to get started.", "repo.noSkills": "No matching skills. Refresh the repository or adjust your filters.",
-    "repo.url": "Repository URL", "repo.urlPlaceholder": "owner/repo or full Git repository URL", "repo.ref": "Branch or tag (optional)", "repo.directory": "Skill subdirectory (optional)", "repo.defaultBranch": "Leave empty for the default branch", "repo.defaultBranchLabel": "default branch", "repo.directoryHint": "For example: skills. Leave empty to scan the repository.", "repo.skillCount.one": "{count} skill", "repo.skillCount.other": "{count} skills",
+    "repo.url": "Repository URL", "repo.urlPlaceholder": "owner/repo or full Git repository URL", "repo.ref": "Branch or tag (optional)", "repo.directory": "Skill subdirectory (optional)", "repo.defaultBranch": "Leave empty for the default branch", "repo.directoryHint": "For example: skills. Leave empty to scan the repository.", "repo.skillCount.one": "{count} skill", "repo.skillCount.other": "{count} skills",
     "repo.remove": "Remove repository", "repo.removeHint": "This removes the subscription only. Installed skills are kept.", "repo.removeConfirm": "Confirm removal", "repo.cancel": "Cancel", "repo.close": "Close", "repo.loading": "Working…", "repo.success": "Completed", "repo.installHint": "Skills may include scripts. Read the instructions and trust the source before installing. Resources are copied; scripts are not executed.", "repo.commit": "Snapshot version", "repo.notScanned": "Not scanned yet", "repo.updated": "Last refreshed", "repo.copyBody": "Copy body", "repo.copied": "Copied", "repo.copyFailed": "Copy failed",
     "error.repo.tooLarge": "Repository exceeds size limit. Choose a smaller repository.", "error.repo.transientTooLarge": "Repository transient download size exceeds limit (including Git objects). Choose a smaller repository.", "error.repo.disk": "Not enough free disk space to check out this repository. Free up space and retry.", "error.repo.noGit": "Git command-line tool not found. Please install Git and retry.", "error.repo.installState": "Skill files were preserved but source tracking could not be saved. Restore disk write access and reopen Repositories to verify files and recover the record.", "error.repo.capacity": "Source tracking exceeds 16 MiB. Remove unneeded Trash records or legacy identities first. Active installation copies are kept.",
     "error.repo.invalid": "Invalid repository URL, path or contents. Check the input and repository size.", "error.repo.network": "Repository request failed. Check your connection or retry later. The previous catalog was kept.", "error.repo.aborted": "Plugin was disabled; repository fetch aborted.", "error.repo.state": "Repository state is corrupt or unreadable. Preserve the file and repair it before retrying.", "error.repo.conflict": "A skill with this name exists or installation failed. Local files were not overwritten.", "error.repo.enableState": "The copied skill was removed because its enabled state could not be saved. Restore disk write access and install again.",
@@ -150,9 +150,10 @@ const UPD_CSS = `
 .dssm-source-link:focus-visible{outline:2px solid var(--dsw-alias-border-l3,#555);outline-offset:2px}
 .dssm-source-ext{opacity:0;font-size:11px;flex:none;transition:opacity .12s}
 .dssm-source-link:hover .dssm-source-ext,.dssm-source-link:focus-visible .dssm-source-ext{opacity:1}
-.dssm-repo-version{display:inline-flex;align-items:center;vertical-align:middle;font-variant-numeric:tabular-nums}
+.dssm-repo-meta{display:inline-flex;max-width:100%;align-items:center;vertical-align:middle;font-variant-numeric:tabular-nums}
+.dssm-repo-version{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dssm-version-sep{display:inline-block;flex:none;width:3px;height:3px;margin:0 4px;border-radius:50%;background:currentColor;opacity:.55;vertical-align:middle}
-.dssm-repo-stars{display:inline-flex;align-items:center;gap:3px}
+.dssm-repo-stars{display:inline-flex;flex:none;align-items:center;gap:3px}
 .dssm-star-icon{display:block;flex:none;color:var(--dsw-alias-state-warn-primary,#f59e0b)}
 .dssm-source-head.dssm-repo-source-head{gap:10px}
 .dssm-repo-source-head .dssm-count{padding:0}
@@ -340,11 +341,35 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const [form, setForm] = react.useState<Record<string, string>>({ url: "", ref: "", subdirectory: "" });
     const locked = react.useRef(false);
     const mounted = react.useRef(true);
+    const [starsRevision, setStarsRevision] = react.useState(0);
+    const listRevision = react.useRef(0);
+    // 等待后台结果时只读取星标，列表替换后丢弃旧请求，离开页面即停止。
+    react.useEffect(() => {
+      if (!active || !starsRevision || subsource !== "github") return;
+      const controller = new AbortController();
+      let timer = setTimeout(checkStars, 1000);
+      async function checkStars() {
+        try {
+          const result = await api("/repositories/stars", { signal: controller.signal });
+          if (controller.signal.aborted || starsRevision !== listRevision.current) return;
+          const byId = new Map(result.repositories.map(repo => [repo.id, repo.stars]));
+          setRepos(previous => previous.map(repo => byId.has(repo.id) ? { ...repo, stars: byId.get(repo.id) } : repo));
+          if (result.starsPending) timer = setTimeout(checkStars, 1000);
+          else setStarsRevision(0);
+        } catch {
+          // 展示信息读取失败时保留当前值，下次加载列表再同步。
+          if (!controller.signal.aborted && starsRevision === listRevision.current) setStarsRevision(0);
+        }
+      }
+      return () => { controller.abort(); clearTimeout(timer); };
+    }, [active, starsRevision, subsource]);
     react.useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
     async function load() {
       const data = await api("/repositories") as ApiRoutes["/repositories"];
       if (mounted.current) {
         const fullRoots = data.installRoots || [];
+        listRevision.current++;
+        setStarsRevision(data.starsPending ? listRevision.current : 0);
         const roots = fullRoots.filter(root => root.key === "dsh" || root.key === "agents");
         setRepos(data.repositories || []); setInstallRoots(roots); setAllInstallRoots(fullRoots); setCatalogInstallIds(data.catalogInstalls || []); setCatalogCopies(data.catalogCopies || []);
         setCatalogUnknownIds(data.catalogUnknownIds || []); setCatalogWarnings(data.catalogWarnings || []);
@@ -825,11 +850,13 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     }
     // GitHub 星标：实心小星 + 数字，仅在宿主拉到星标时渲染。
     function starBadge(count: number) {
-      return h("span", { key: "stars", className: "dssm-repo-stars", title: t("repo.catalog.stars") + " · " + count.toLocaleString(getLocale?.() || undefined) },
+      const value = count.toLocaleString(getLocale?.() || undefined);
+      const label = t("repo.catalog.stars") + " · " + value;
+      return h("span", { key: "stars", className: "dssm-repo-stars", role: "img", "aria-label": label, title: label },
         // viewBox 收紧成以星星墨迹中心（8.0, 7.71）为中心的方形，容器居中后星星与数字字符同处一条水平线。
         h("svg", { viewBox: "1.6 1.31 12.8 12.8", width: 13, height: 13, "aria-hidden": true, focusable: "false", className: "dssm-star-icon" },
           h("path", { d: "M8 1.7l1.94 3.93 4.34.63-3.14 3.06.74 4.32L8 11.67l-3.88 2.04.74-4.32L1.72 6.26l4.34-.63z", fill: "currentColor" })),
-        h("span", null, count.toLocaleString(getLocale?.() || undefined)));
+        h("span", null, value));
     }
     // 版本标签分段之间的圆点：用 span 绘制，避免 11px 字号下的「·」过小。
     function versionSeparator(key: string) {
@@ -1259,7 +1286,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         } catch { return null; }
       }
       const base = "https://github.com/" + repo.owner + "/" + repo.name;
-      const sub = repo.subdirectory || "";
+      const sub = (repo.subdirectory || "").split("/").map(encodeURIComponent).join("/");
       return repo.ref || sub ? base + "/tree/" + (repo.ref || "HEAD") + (sub ? "/" + sub : "") : base;
     }
     function renderRepoTitle(repo: RepoView, showIcon = false) {
@@ -1292,7 +1319,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
           h("span", { className: "dssm-upd-title" }, t("repo.updPanel.title", { count: skillCount })),
           h("span", { className: "dssm-upd-sub" }, t("repo.updPanel.sub", { copies: items.length, repos: groups.length })),
           h("span", { className: "dssm-upd-chev", "aria-hidden": true }, foldChevron(open))),
-        open ? h("div", { className: "dssm-upd-body", role: "region" },
+        open ? h("div", { className: "dssm-upd-body", role: "region", "aria-label": t("repo.updPanel.title", { count: skillCount }) },
           groups.map(group => h("div", { key: group.repo.id, className: "dssm-upd-group" },
             h("div", { className: "dssm-upd-group-head" },
               renderRepoBrandIcon(group.repo, 18),
@@ -1302,7 +1329,9 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
               h("span", { className: "dssm-upd-name" }, item.skill.name),
               h("span", { className: "dssm-upd-loc" }, locationLabel(item.copy)),
               h("span", { className: "dssm-upd-tag" }, t("repo.update")),
-              h(PrimitiveButton, { variant: "outline", size: "sm", disabled: busy, onClick: () => preview(item.repo, item.skill, item.copy) }, t("repo.review")))))),
+              h(PrimitiveButton, { variant: "outline", size: "sm", disabled: busy,
+                "aria-label": [t("repo.review"), item.skill.name, locationLabel(item.copy)].join(" · "),
+                onClick: () => preview(item.repo, item.skill, item.copy) }, t("repo.review")))))),
           h("div", { className: "dssm-upd-foot" },
             h("span", { className: "dssm-upd-hint" }, t("repo.updPanel.hint")),
             h(PrimitiveButton, { variant: "primary", size: "sm", disabled: busy || (!!bulk && bulk.phase === "running"), onClick: () => openBulkCopies("update", items) }, t("repo.updPanel.bulk", { count: items.length })))) : null);
@@ -1409,18 +1438,10 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       const open = expanded[repo.id] === undefined ? !!search || !!status : expanded[repo.id];
       // 分支名、扫描版本与子目录合成一项；分支未知时只显示提交，不再用「默认分支」占位。
       const branchLabel = branchLabelOf(repo);
-      const versionParts = repositoryVersionParts(repo, t("repo.notScanned"));
+      const versionLabel = repositoryVersionLabel(repo, t("repo.notScanned"));
       const versionTitle = [branchLabel, repo.commit || t("repo.notScanned"), repo.subdirectory].filter(Boolean).join(" · ");
       const repoStars = repositoryStars(repo);
-      const versionNodes: React.ReactNode[] = [];
-      versionParts.forEach((part, index) => {
-        if (index) versionNodes.push(versionSeparator("sep-" + index));
-        versionNodes.push(part);
-      });
-      if (repoStars !== null) {
-        versionNodes.push(versionSeparator("sep-stars"));
-        versionNodes.push(starBadge(repoStars));
-      }
+
       const bulkKeys: string[] = [];
       for (const skill of skills) {
         const skillCopies = copiesOf(skill);
@@ -1469,7 +1490,10 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
             renderRepoTitle(repo),
             h("span", { className: "dssm-count" }, t(skills.length === 1 ? "repo.skillCount.one" : "repo.skillCount.other", { count: skills.length })),
             h("span", { className: "dssm-source-path", title: versionTitle, onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
-              h("span", { className: "dssm-repo-version" }, versionNodes)),
+              h("span", { className: "dssm-repo-meta" },
+                h("span", { className: "dssm-repo-version" }, versionLabel),
+                repoStars !== null ? versionSeparator("sep-stars") : null,
+                repoStars !== null ? starBadge(repoStars) : null)),
             h("div", { className: "dssm-bulk-repo", role: "group", "aria-label": t("repo.bulk.selectRepo", { name: repo.owner + "/" + repo.name }), onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
               h(Checkbox, { checked: repoAllSelected, disabled: busy || !bulkKeys.length, label: t("repo.bulk.selectRepoShort"), onChange: toggleRepoSelection }))),
           open ? h("div", { className: "dssm-source-body", role: "region" }, body) : null),

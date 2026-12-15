@@ -54,6 +54,9 @@ try {
   assert.equal(outerStatus, 400);
   assert.deepEqual(outerPayload.params, { path: "C:/missing", action: "restore" }, "外层响应保留完整业务参数");
   assert.equal((await fetch(api)).status, 200);
+  const stars = await fetch(`${api}/stars`);
+  assert.equal(stars.status, 200);
+  assert.deepEqual((await stars.json()).data, { starsPending: false, repositories: [] });
   let proxyRequest;
   interceptedCatalog = async (url, options) => {
     proxyRequest = { url: String(url), options };
