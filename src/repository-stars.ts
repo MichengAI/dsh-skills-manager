@@ -14,19 +14,21 @@ export interface StarsSource {
  * 未填 url 的简写 owner/repo 按 GitHub 处理（与 repoHref 的默认链接一致）。
  */
 export function githubSlugOf(source: StarsSource): string | null {
-  const owner = String(source.owner || "").trim();
-  const name = String(source.name || "").trim();
+  let owner = source.owner.trim();
+  let name = source.name.trim();
   const url = typeof source.url === "string" ? source.url.trim() : "";
-  if (!url) return owner && name ? owner + "/" + name : null;
-  let parsed: URL;
-  try { parsed = new URL(url); } catch { return null; }
-  const host = parsed.hostname.toLowerCase();
-  if (host !== "github.com" && host !== "www.github.com") return null;
-  const parts = parsed.pathname.split("/").filter(Boolean);
-  if (parts.length < 2) return null;
-  const repoOwner = decodeURIComponent(parts[0]);
-  const repoName = decodeURIComponent(parts[1]).replace(/\.git$/i, "");
-  return repoOwner && repoName ? repoOwner + "/" + repoName : null;
+  if (url) {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { return null; }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (parsed.hostname !== "github.com" && parsed.hostname !== "www.github.com") return null;
+    const parts = parsed.pathname.split("/");
+    owner = parts[1] || "";
+    name = (parts[2] || "").replace(/\.git$/i, "");
+  }
+  // 与仓库输入规则一致，不对路径二次解码。
+  if (!/^[a-z0-9][a-z0-9-]{0,38}$/i.test(owner) || !/^[a-z0-9_.-]{1,100}$/i.test(name) || name === "." || name === "..") return null;
+  return owner + "/" + name;
 }
 
 export interface FetchStarsOptions {

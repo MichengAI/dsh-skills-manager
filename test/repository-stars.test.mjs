@@ -30,6 +30,9 @@ eq(githubSlugOf({ owner: "a", name: "b", url: "https://github.com/a/b.git" }), "
 eq(githubSlugOf({ owner: "a", name: "b", url: "https://github.com/a/b/tree/main/skills" }), "a/b", "带子目录的 tree URL");
 eq(githubSlugOf({ owner: "a", name: "b", url: "https://gitlab.com/a/b" }), null, "非 GitHub 不显示星标");
 eq(githubSlugOf({ owner: "a", name: "b", url: "not a url" }), null, "坏 URL 不抛错");
+eq(githubSlugOf({ owner: "a", name: "b", url: "https://github.com/a/%zz" }), null, "地址编码错误不抛异常");
+eq(githubSlugOf({ owner: "a", name: "b", url: "https://github.com/a/b%2Fextra" }), null, "仓库名不能包含编码后的斜杠");
+eq(githubSlugOf({ owner: "a", name: "b", url: "file://github.com/a/b" }), null, "非网页来源不请求星标");
 eq(githubSlugOf({ owner: "", name: "" }), null, "缺少 owner/name 返回 null");
 
 // 2. 拉取：成功、404、异常、非法字段一律安全退化。
@@ -85,24 +88,57 @@ eq(starCalls, 1, "TTL 内复用缓存，不再拉取");
 const stateRaw = await readFile(join(process.env.DSH_HOME, "skills-manager", "repositories.json"), "utf8");
 eq(JSON.parse(stateRaw).repositories[0].stars, 42, "星标持久化到状态文件");
 
-starValue = null;
+// 固定过期时间，验证失败不会推迟下次重试，也不会清空上次成功的元数据。
+const expired = JSON.parse(stateRaw);
+const previousTime = "2000-01-01T00:00:00.000Z";
+expired.repositories[0].starsAt = previousTime;
+await writeFile(join(process.env.DSH_HOME, "skills-manager", "repositories.json"), JSON.stringify(expired), "utf8");
 const failing = createRepositoryManager({
-  gitFetch,
-  starsTtlMs: 1,
-  starFetch: async () => { starCalls++; return starValue; },
+  gitFetch: async (_repo, destination) => {
+    await materialize(destination);
+    return { commit: "b".repeat(40), defaultBranch: null };
+  },
+  starFetch: async () => { starCalls++; throw new Error("模拟网络中断"); },
 });
-const failingRepo = await failing.add({ url: "example/failing", subdirectory: "skills" });
-await failing.refresh({ id: failingRepo.id });
-const failedList = (await failing.list()).repositories.find((item) => item.id === failingRepo.id);
-eq(failedList.stars, null, "拉取失败记为 null");
+await failing.refresh({ id: repo.id });
+const stale = (await failing.list()).repositories[0];
+eq(starCalls, 2, "过期后重新获取星标");
+eq(stale.stars, 42, "失败保留旧星标");
+eq(stale.starsAt, previousTime, "失败不延长缓存有效期");
+eq(stale.defaultBranch, "main", "解析失败时保留旧分支名");
+eq(stale.commit, "b".repeat(40), "展示信息不可用不妨碍提交更新");
+starValue = 0;
+await manager.refresh({ id: repo.id });
+eq(starCalls, 3, "下次刷新立即重试");
+eq((await manager.list()).repositories[0].stars, 0, "成功获取的零值覆盖旧星标");
+
+starValue = null;
+const failingRepo = await manager.add({ url: "example/failing", subdirectory: "skills" });
+const failedList = await manager.refresh({ id: failingRepo.id });
+eq(failedList.stars ?? null, null, "首次获取失败时不显示星标");
+ok(!failedList.starsAt, "首次失败没有成功时间");
 eq(failedList.error, null, "星标失败不影响仓库刷新结果");
 ok(typeof failedList.commit === "string", "扫描结果仍然写入");
+await manager.refresh({ id: failingRepo.id });
+eq(starCalls, 5, "首次失败后可立即重试");
 
-// TTL 过期后重拉（1ms 后必然过期）。
-const callsBefore = starCalls;
-await new Promise((resolve) => setTimeout(resolve, 5));
-await failing.refresh({ id: failingRepo.id });
-eq(starCalls, callsBefore + 1, "TTL 过期后重新拉取");
+// 停用发生在星标请求期间，必须中止请求并丢弃本次刷新。
+const lifetime = new AbortController();
+let requestAborted = false;
+const aborting = createRepositoryManager({
+  gitFetch,
+  signal: lifetime.signal,
+  starFetch: async (_source, signal) => fetchGitHubStars("example/failing", {
+    signal,
+    fetchImpl: async (_url, options) => {
+      lifetime.abort();
+      requestAborted = options.signal.aborted;
+      throw new Error("模拟请求结束");
+    },
+  }),
+});
+await assert.rejects(aborting.refresh({ id: failingRepo.id }), error => error.code === "error.repo.aborted");
+ok(requestAborted, "停用插件时中止进行中的星标请求");
 
 console.log(`${passed} passed, ${failed} failed`);
 const entries = await readdir(sandbox);

@@ -492,11 +492,11 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     maxRepositoryBytes: config?.maxRepositoryBytes,
     maxTransientBytes: config?.maxTransientBytes,
     gitTimeoutMs: config?.gitTimeoutMs,
-    starFetch: async (source) => {
+    starFetch: async (source, signal) => {
       const slug = githubSlugOf(source);
       if (!slug) return null;
       const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
-      return fetchGitHubStars(slug, token ? { token } : {});
+      return fetchGitHubStars(slug, { token, signal });
     },
     registeredWorkspaces: () => registeredWorkspacePaths(ctx),
     getPresetRoots: () => getPresetRootsCached(ctx),

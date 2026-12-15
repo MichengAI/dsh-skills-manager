@@ -118,7 +118,7 @@ export function createRepositoryManager({
   maxTransientBytes?: number;
   gitTimeoutMs?: number;
   /** 拉取仓库星标；未注入时不展示星标，测试也不会触网。 */
-  starFetch?: (source: { owner: string; name: string; url?: string }) => Promise<number | null>;
+  starFetch?: (source: { owner: string; name: string; url?: string }, signal?: AbortSignal) => Promise<number | null>;
   /** 星标缓存有效期，默认 6 小时。 */
   starsTtlMs?: number;
   log?: Log;
@@ -794,8 +794,8 @@ export function createRepositoryManager({
       let stars: number | null | undefined;
       if (!scanError && starFetch && !isAborted()) {
         const checkedAt = repo.starsAt ? Date.parse(repo.starsAt) : Number.NaN;
-        const stale = !Number.isFinite(checkedAt) || Date.now() - checkedAt >= starsTtlMs;
-        if (stale) stars = await starFetch({ owner: repo.owner, name: repo.name, ...(repo.url ? { url: repo.url } : {}) }).catch(() => null);
+        const stale = repo.stars == null || !Number.isFinite(checkedAt) || Date.now() - checkedAt >= starsTtlMs;
+        if (stale) stars = await starFetch({ owner: repo.owner, name: repo.name, ...(repo.url ? { url: repo.url } : {}) }, signal).catch(() => null);
       }
       return serialize(async () => {
         const abortIfDisposed = async () => {
@@ -826,8 +826,9 @@ export function createRepositoryManager({
             await fs.rename(stageDir, targetDir);
           }
           if (isAborted()) throw abortedRepoFailure();
-          Object.assign(current, { skills, commit, defaultBranch, refreshedAt: new Date().toISOString(), error: null });
-          if (stars !== undefined) Object.assign(current, { stars, starsAt: new Date().toISOString() });
+          Object.assign(current, { skills, commit, refreshedAt: new Date().toISOString(), error: null });
+          if (defaultBranch) current.defaultBranch = defaultBranch;
+          if (stars != null) Object.assign(current, { stars, starsAt: new Date().toISOString() });
         }
         await write(data);
         if (!current.error) {

@@ -35,6 +35,131 @@ function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces
 }
 const skill = name => ({path:name,name,description:name,status:'available',installedRoot:null});
 const copySkill = name => ({...skill(name),status:'installed',installations:[{installedRoot:'dsh',tracked:true,canUninstall:true,canRollback:true}]});
+const updatable = name => ({ ...skill(name), status: 'update', installations: [
+  { installedRoot: 'dsh', status: 'update', tracked: true, updateAvailable: true },
+] });
+
+test('本地仓库在列表和更新面板中都只显示名称', async () => {
+  const h = harness([]);
+  h.setRepos(() => ({ repositories: ['C:\\repos\\local', '/repos/local', 'file:///repos/local'].map((url, i) => ({
+    id: String(i), owner: 'example', name: 'local', url, skills: [updatable('demo')],
+  })) }));
+  await h.settle();
+  assert.equal(h.all().filter(n => n.props.className === 'dssm-source-title').length, 6);
+  assert.equal(h.all().filter(n => n.type === 'a' && n.props.className === 'dssm-source-link').length, 0);
+});
+
+test('仓库链接和全选不触发折叠，折叠按钮有仓库名', async () => {
+  const h = harness([updatable('demo')], { locale: 'zh' });
+  await h.settle();
+  const toggle = () => h.find(n => n.props.className === 'dssm-source-toggle');
+  assert.match(toggle().props['aria-label'] || '', /o\/repo/);
+  const link = h.find(n => n.type === 'a' && n.props.className === 'dssm-source-link' && n.props.onClick);
+  assert.equal(link.props.href, 'https://github.com/o/repo');
+  for (const n of [link, h.find(n => n.props.className === 'dssm-bulk-repo')]) {
+    let stopped = false;
+    n.props.onClick({ stopPropagation() { stopped = true; } });
+    assert.ok(stopped);
+  }
+  assert.equal(toggle().props['aria-expanded'], false);
+  toggle().props.onClick(); await h.settle();
+  assert.equal(toggle().props['aria-expanded'], true);
+});
+
+test('更新面板按技能计数，按可用副本预检，并沿用本地修改确认', async () => {
+  const demo = updatable('demo');
+  const copy = demo.installations[0];
+  demo.installations.push({ ...copy, installedWorkspace: '/project' }, { ...copy, installedWorkspace: '/gone' });
+  const h = harness([demo], { locale: 'zh', workspaces: [
+    { name: '项目', projectRoot: '/project', registeredPaths: ['/project/link'], available: true },
+  ] });
+  h.setHandler(async path => path.endsWith('/previewMany') ? { results: [
+    { ok: true, changes: [{}] }, { ok: true, changes: [{}], localModified: true },
+  ] } : {});
+  await h.settle();
+  const byClass = cls => h.find(n => n.props.className === cls);
+  assert.deepEqual(byClass('dssm-upd-title').children, ['1 个技能可更新']);
+  assert.deepEqual(byClass('dssm-upd-sub').children, ['2 个安装副本 · 1 个仓库']);
+  assert.equal(h.all().filter(n => n.props.className === 'dssm-upd-item').length, 2);
+  byClass('dssm-upd-head').props.onClick(); await h.settle();
+  assert.equal(byClass('dssm-upd-head').props['aria-expanded'], false);
+  assert.equal(byClass('dssm-upd-foot'), undefined);
+  byClass('dssm-upd-head').props.onClick(); await h.settle();
+  const action = byClass('dssm-upd-foot').children.at(-1);
+  assert.deepEqual(action.children, ['批量更新 2 个副本']);
+  await action.props.onClick(); await h.settle();
+  const items = h.calls.find(c => c.path.endsWith('/previewMany')).body.items;
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map(i => i.root || i.workspace).sort(), ['/project/link', 'dsh']);
+  assert.ok(items.every(i => i.id === 'r' && i.path === 'demo' && !i.rollback));
+  assert.equal(h.find(n => n.type === 'host-checkbox' && n.props.label === h.t('repo.bulk.policyLocalModified')).props.checked, false);
+  assert.ok(!h.calls.some(c => c.path.endsWith('/updateMany')));
+});
+
+test('更新面板和预检遵循仓库、状态和搜索条件', async () => {
+  const h = harness([]);
+  h.setRepos(() => ({ repositories: ['a', 'b'].map(id => ({
+    id, owner: 'team', name: id, skills: [updatable('alpha'), updatable('beta')],
+  })) }));
+  await h.settle();
+  const entries = () => h.all().filter(n => n.props.className === 'dssm-upd-item');
+  const filter = async (key, value) => {
+    h.find(n => n.type === 'select' && n.props.label === h.t(key)).props.onChange(value);
+    await h.settle();
+  };
+  assert.equal(entries().length, 4);
+  await filter('repo.all', 'b');
+  assert.equal(entries().length, 2);
+  await filter('repo.states', 'available');
+  assert.equal(entries().length, 0);
+  await filter('repo.states', 'update');
+  h.search().props.onChange({ target: { value: 'not-found' } }); await h.settle();
+  assert.equal(h.find(n => n.props.className === 'dssm-upd-head'), undefined);
+  h.search().props.onChange({ target: { value: 'Beta' } }); await h.settle();
+  assert.equal(entries().length, 1);
+  await h.find(n => n.props.className === 'dssm-upd-foot').children.at(-1).props.onClick();
+  assert.deepEqual(h.calls.find(c => c.path.endsWith('/previewMany')).body.items,
+    [{ id: 'b', path: 'beta', root: 'dsh', rollback: false }]);
+});
+
+test('汇总面板跳过无效和未跟踪副本，保留需要本地修改确认的副本', async () => {
+  const demo = updatable('demo');
+  const [copy] = demo.installations;
+  demo.installations = [{ ...copy, tracked: false }, { ...copy, status: 'invalid' },
+    { ...copy, installedRoot: 'agents', status: 'conflict' }];
+  const h = harness([demo]);
+  await h.settle();
+  assert.equal(h.all().filter(n => n.props.className === 'dssm-upd-item').length, 1);
+  await h.find(n => n.props.className === 'dssm-upd-foot').children.at(-1).props.onClick();
+  assert.deepEqual(h.calls.find(c => c.path.endsWith('/previewMany')).body.items,
+    [{ id: 'r', path: 'demo', root: 'agents', rollback: false }]);
+});
+
+test('检查多个仓库时按钮保持忙碌，刷新结束后恢复更新面板', async () => {
+  const h = harness([]);
+  h.setRepos(() => ({ repositories: ['a', 'b'].map(id => ({ id, owner: 'team', name: id, skills: [updatable('demo')] })) }));
+  let finish;
+  h.setHandler(async (path, options) => {
+    if (path.endsWith('/refresh') && JSON.parse(options.body).id === 'b') return new Promise(resolve => { finish = resolve; });
+    return {};
+  });
+  await h.settle();
+  const button = () => h.find(n => n.props.className === 'dssm-refresh-action');
+  const panel = () => h.find(n => n.props.className === 'dssm-upd-head');
+  const pending = button().props.onClick(); await h.settle();
+  assert.equal(typeof finish, 'function');
+  try {
+    assert.equal(panel(), undefined);
+    assert.equal(button().props['aria-busy'], true);
+    assert.equal(button().props.disabled, true);
+    assert.ok(button().children.includes(h.t('repo.refreshing')));
+    assert.equal(h.find(n => n.props.id === 'dssm-scope-panel').props['aria-busy'], true);
+  } finally { finish({}); await pending; await h.settle(); }
+  assert.equal(button().props.disabled, false);
+  assert.equal(button().props['aria-busy'], false);
+  assert.ok(panel());
+});
+
 async function selectAll(h) { h.find(n=>n.props.label===h.t('repo.bulk.selectRepoShort')).props.onChange(); await h.settle(); }
 
 for (const [locale, short, context] of [['en', 'Select all', 'Select all skills in '], ['zh', '全选', '全选 ']]) {

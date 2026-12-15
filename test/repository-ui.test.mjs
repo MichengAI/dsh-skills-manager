@@ -290,6 +290,9 @@ for (const action of toolbar.children[3].children) {
   if (action.props.className === "dssm-icon-action") assert.equal(action.props.style.width, 22, "图标按钮与技能行同尺寸");
 }
 assert.equal(toolbar.children[3].children[0].props.className, "dssm-refresh-action", "检查更新主按钮独立样式");
+assert.match(repoSource, /\.dssm-repo-source-head \.dssm-source-toggle\{flex:none/, "仓库折叠样式只作用于仓库行");
+assert.match(repoSource, /\.dssm-repo-version\{[^}]*align-items:center/, "分隔点与版本文字垂直居中");
+assert.match(repoSource, /\.dssm-repo-stars\{[^}]*gap:[1-9]/, "星标图标和数字保留间距");
 assert.equal(ui.content.children.some(n => n.props?.className === "dssm-search"), false, "搜索不再独占工具栏外的一行");
 const selectSubsource = async (key) => {
   const sourceButton = find(n => n.props.className?.includes("dssm-subsource-btn") && n.children.some(child => typeof child === "string" && child.includes(key)));
@@ -785,7 +788,11 @@ Object.assign(repos[0].skills[0], { status: "update", tracked: true, updateAvail
 await click("repo.refresh");
 assert.equal(rowAction("repo.uninstall").props.disabled, false, "有更新的已跟踪副本仍可卸载");
 assert.ok(rowAction("repo.rollback"), "卸载按钮不替代 rollback");
-await click("repo.review");
+const updatePanelItem = find(n => n.props.className === "dssm-upd-item");
+await clickNode(nodes(updatePanelItem).find(n => isAction(n, "repo.review")));
+assert.deepEqual(calls.filter(c => c.path.endsWith("/preview")).at(-1).body, { id: "one", path: "skills/pdf", root: "dsh", rollback: false });
+dialog().props.onClose(); await settle();
+await clickNode(rowAction("repo.review"));
 assert.ok(find(n => n.props.role === "alert" && n.children.includes("repo.modified")), "预览必须提示本地修改");
 assert.ok(!calls.some(c => c.path.endsWith("/update")), "打开预览不执行更新");
 await clickModal("repo.overwrite");
