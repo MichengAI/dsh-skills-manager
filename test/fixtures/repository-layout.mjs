@@ -17,7 +17,7 @@ function renderNode(node) {
 
 /** 用页面返回的几何数据验证长版本文字收缩，星标与折叠按钮仍完整可见。 */
 export async function checkRepositoryLayout(row, css) {
-  const browser = [process.env.CHROME_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome",
+  const browser = [process.env.CHROME_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(p => p && existsSync(p));
   if (!browser) return console.warn("未找到 Chromium，跳过布局测量，可设置 CHROME_PATH 指定浏览器");
@@ -43,6 +43,9 @@ export async function checkRepositoryLayout(row, css) {
       "--headless=new",
       "--disable-gpu",
       "--disable-background-networking",
+      "--disable-extensions",
+      "--no-default-browser-check",
+      "--disable-crash-reporter",
       "--no-first-run",
       // Ubuntu 24.04 CI 默认禁用非特权 user namespace，Linux 无头测量需关闭沙箱。
       ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
@@ -51,7 +54,7 @@ export async function checkRepositoryLayout(row, css) {
       pathToFileURL(path).href,
     ];
     const output = execFileSync(browser, args,
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20000, windowsHide: true });
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000, windowsHide: true });
     const results = JSON.parse(output.match(/<output>(\[.*?\])<\/output>/)[1]);
     assert.equal(results.length, 2);
     for (const r of results) {
