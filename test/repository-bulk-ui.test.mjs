@@ -4,7 +4,7 @@ afterEach(() => { globalThis.sessionStorage?.clear?.(); });
 import assert from 'node:assert/strict';
 import { createRepositoryUI, repositoryLocales } from '../src/repository-ui.ts';
 
-function harness(skills, { locale = 'en', owner = 'o', name = 'repo' } = {}) {
+function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces = [], destinationPayloadValue = { root: 'dsh' } } = {}) {
   globalThis.sessionStorage?.clear?.();
   let values = [], deps = [], effects = [], cleanup = [], cursor = 0, ui;
   const react = {
@@ -17,11 +17,11 @@ function harness(skills, { locale = 'en', owner = 'o', name = 'repo' } = {}) {
   let handler = async () => ({});
   // reposSnapshot 可在用例中途更换（例如仓库被清空），用于验证选择清理。
   let reposSnapshot = null;
-  const api = async (path, options) => { calls.push({path, body: options?.body && JSON.parse(options.body)}); if (path === '/repositories') return reposSnapshot ? reposSnapshot() : { repositories: [{id:'r',owner,name,skills}], installRoots:[{key:'dsh',available:true,path:'/skills'}] }; if (path === '/workspaces') return {items:[]}; return handler(path, options); };
+  const api = async (path, options) => { calls.push({path, body: options?.body && JSON.parse(options.body)}); if (path === '/repositories') return reposSnapshot ? reposSnapshot() : { repositories: [{id:'r',owner,name,skills}], installRoots:[{key:'dsh',available:true,path:'/skills'}] }; if (path === '/workspaces') return {items: workspaces}; return handler(path, options); };
   const Input = Object.assign(function Input(){}, { TextArea: 'textarea' });
   const Button = 'host-button', Modal = 'modal', SourceSelect = 'select', Checkbox = 'host-checkbox';
   const t = (key, args = {}) => Object.entries(args).reduce((s,[k,v]) => s.replaceAll(`{${k}}`,String(v)), repositoryLocales[locale][key] || key);
-  const useUI = createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination:{DestinationPicker:'picker',defaultDestination:()=>({scope:'user',location:'dsh'}),destinationPayload:()=>({root:'dsh'}),destinationReady:()=>true}, api, headers:{}, translateError: (t,e) => e?.code ? t(e.code) : e?.message });
+  const useUI = createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination:{DestinationPicker:'picker',defaultDestination:()=>({scope:'user',location:'dsh'}),destinationPayload:()=>destinationPayloadValue,destinationReady:()=>true}, api, headers:{}, translateError: (t,e) => e?.code ? t(e.code) : e?.message });
   let installed = async () => {};
   function render(){ cursor=0; ui=useUI({active:true,t,onInstalled:installed}); }
   async function settle(){ for(let j=0;j<5;j++){render(); for(const e of effects.splice(0)){cleanup[e.i]?.();cleanup[e.i]=e.fn();} await new Promise(setImmediate);} render(); }
@@ -279,4 +279,144 @@ test('retry reports when the failed items can no longer be retried', async () =>
   h.byText('Retry failed items').props.onClick(); await h.settle();
   assert.equal(h.find(n => n.type === 'modal'), undefined, '无可重试项时不弹预检');
   assert.ok(h.all().some(n => n.children.includes(h.t('repo.bulk.nothingToRetry'))), '必须给出「已不可重试」的提示');
+});
+
+test('issue 115: selecting only an already-installed skill still offers bulk install to another workspace', async () => {
+  const workspaces = [
+    { name: 'Workspace A', projectRoot: '/ws-a', registeredPaths: ['/ws-a'], available: true },
+    { name: 'Workspace B', projectRoot: '/ws-b', registeredPaths: ['/ws-b'], available: true },
+  ];
+  const installedInA = {
+    ...skill('alpha'),
+    status: 'installed',
+    installations: [{ installedRoot: 'dsh', installedWorkspace: '/ws-a', tracked: true, canUninstall: true, canRollback: false }],
+  };
+  const h = harness([installedInA], { workspaces, destinationPayloadValue: { workspace: '/ws-b' } });
+  h.setHandler(async (path, options) => path.endsWith('/installMany') ? { results: JSON.parse(options.body).items.map(item => ({ ...item, ok: true })) } : {});
+  await h.settle();
+  h.find(n => n.type === 'button' && n.props['aria-expanded'] === false).props.onClick();
+  await h.settle();
+  h.find(n => n.type === 'host-checkbox' && n.props.label === 'Select skill alpha').props.onChange(true);
+  await h.settle();
+
+  const installBtn = h.byText('Install 1');
+  assert.ok(installBtn, '只勾选已安装到工作区 A 的技能时，顶部批量操作栏也必须显示 Install 1');
+  assert.equal(installBtn.props.disabled, false);
+  assert.ok(h.byText('Uninstall 1'));
+  installBtn.props.onClick();
+  await h.settle();
+  assert.ok(h.find(n => n.type === 'modal'), '点击 Install 1 应打开批量安装预检弹窗');
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+
+  const installCalls = h.calls.filter(c => c.path.endsWith('/installMany'));
+  assert.equal(installCalls.length, 1);
+  assert.deepEqual(installCalls[0].body, { items: [{ id: 'r', path: 'alpha' }], workspace: '/ws-b' });
+});
+
+test('issue 115: mixing uninstalled and already-installed skills installs both', async () => {
+  const workspaces = [
+    { name: 'Workspace A', projectRoot: '/ws-a', registeredPaths: ['/ws-a'], available: true },
+    { name: 'Workspace B', projectRoot: '/ws-b', registeredPaths: ['/ws-b'], available: true },
+  ];
+  const installedInA = {
+    ...skill('alpha'),
+    status: 'installed',
+    installations: [{ installedRoot: 'dsh', installedWorkspace: '/ws-a', tracked: true, canUninstall: true, canRollback: false }],
+  };
+  const h = harness([installedInA, skill('beta')], { workspaces, destinationPayloadValue: { workspace: '/ws-b' } });
+  h.setHandler(async (path, options) => path.endsWith('/installMany') ? { results: JSON.parse(options.body).items.map(item => ({ ...item, ok: true })) } : {});
+  await h.settle();
+  await selectAll(h);
+
+  const installBtn = h.byText('Install 2');
+  assert.ok(installBtn, '混选已安装技能与未安装技能时应计入两者');
+  assert.equal(installBtn.props.disabled, false);
+  installBtn.props.onClick();
+  await h.settle();
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+
+  const items = h.calls.filter(c => c.path.endsWith('/installMany')).flatMap(c => c.body.items);
+  assert.deepEqual(items, [{ id: 'r', path: 'alpha' }, { id: 'r', path: 'beta' }]);
+});
+
+test('issue 115: multiple installed copies of one skill deduplicate to one install target', async () => {
+  const workspaces = [
+    { name: 'Workspace A', projectRoot: '/ws-a', registeredPaths: ['/ws-a'], available: true },
+    { name: 'Workspace B', projectRoot: '/ws-b', registeredPaths: ['/ws-b'], available: true },
+  ];
+  const multiCopy = {
+    ...skill('alpha'),
+    status: 'installed',
+    installations: [
+      { installedRoot: 'dsh', tracked: true, canUninstall: true, canRollback: false },
+      { installedRoot: 'dsh', installedWorkspace: '/ws-a', tracked: true, canUninstall: true, canRollback: false },
+    ],
+  };
+  const h = harness([multiCopy], { workspaces, destinationPayloadValue: { workspace: '/ws-b' } });
+  h.setHandler(async (path, options) => path.endsWith('/installMany') ? { results: JSON.parse(options.body).items.map(item => ({ ...item, ok: true })) } : {});
+  await h.settle();
+  await selectAll(h);
+
+  assert.ok(h.byText('Uninstall 2'), '副本维度操作仍按 2 个副本计数');
+  assert.ok(h.byText('Check updates 2'));
+  const installBtn = h.byText('Install 1');
+  assert.ok(installBtn, '同一技能有多个副本时批量安装去重为 1');
+  installBtn.props.onClick();
+  await h.settle();
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+
+  const items = h.calls.filter(c => c.path.endsWith('/installMany')).flatMap(c => c.body.items);
+  assert.deepEqual(items, [{ id: 'r', path: 'alpha' }]);
+});
+
+test('issue 115: conflict without tracked copies and invalid skills remain non-installable', async () => {
+  const untrackedConflict = { ...skill('conflict-skill'), status: 'conflict', installations: [] };
+  const invalidWithCopy = {
+    ...skill('broken-skill'),
+    status: 'invalid',
+    valid: false,
+    installations: [{ installedRoot: 'dsh', tracked: true, canUninstall: true, canRollback: false }],
+  };
+  const h = harness([untrackedConflict, invalidWithCopy]);
+  await h.settle();
+  h.find(n => n.type === 'button' && n.props['aria-expanded'] === false).props.onClick();
+  await h.settle();
+
+  assert.equal(h.find(n => n.type === 'host-checkbox' && n.props.label === 'Select skill conflict-skill').props.disabled, true);
+  h.find(n => n.type === 'host-checkbox' && n.props.label === 'Select skill broken-skill').props.onChange(true);
+  await h.settle();
+  assert.ok(h.byText('Uninstall 1'));
+  const installBtn = h.byText('Install 0');
+  if (installBtn) assert.equal(installBtn.props.disabled, true, '无效技能不得允许批量安装');
+  assert.equal(h.byText('Install 1'), undefined);
+});
+
+test('issue 115: failed secondary batch install of an already-installed skill remains retryable', async () => {
+  const workspaces = [
+    { name: 'Workspace A', projectRoot: '/ws-a', registeredPaths: ['/ws-a'], available: true },
+    { name: 'Workspace B', projectRoot: '/ws-b', registeredPaths: ['/ws-b'], available: true },
+  ];
+  const installedInA = {
+    ...skill('alpha'),
+    status: 'installed',
+    installations: [{ installedRoot: 'dsh', installedWorkspace: '/ws-a', tracked: true, canUninstall: true, canRollback: false }],
+  };
+  const h = harness([installedInA], { workspaces, destinationPayloadValue: { workspace: '/ws-b' } });
+  h.setHandler(async path => path.endsWith('/installMany') ? { results: [{ id: 'r', path: 'alpha', ok: false, error: 'boom', code: 'error.repo.network' }] } : {});
+  await h.settle();
+  await selectAll(h);
+  h.byText('Install 1').props.onClick();
+  await h.settle();
+  h.byText('Run batch').props.onClick();
+  await h.settle();
+
+  const retryBtn = h.byText('Retry failed items');
+  assert.ok(retryBtn);
+  retryBtn.props.onClick();
+  await h.settle();
+  assert.ok(h.find(n => n.type === 'modal'), '二次批量安装失败后应允许重新打开预检弹窗重试');
+  assert.equal(h.all().some(n => n.children.includes(h.t('repo.bulk.nothingToRetry'))), false);
 });

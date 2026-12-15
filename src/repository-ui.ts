@@ -394,6 +394,9 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       return copies.slice().sort((left, right) => Number(!!left.installedWorkspace) - Number(!!right.installedWorkspace));
     }
     function copiesOf(skill: RepoSkill): RepoCopy[] { return sortCopies((skill.installations ?? (skill.installedRoot ? [skill] : [])).filter(copy => copy.tracked === true)); }
+    function canBulkInstallSkill(skill: RepoSkill) {
+      return skill.valid !== false && skill.status !== "invalid" && (skill.status === "available" || copiesOf(skill).length > 0);
+    }
     function installKey(repo: RepoView, skill: RepoSkill) { return 'install\u0001' + repo.id + '\u0001' + skill.path; }
     function copyKey(repo: RepoView, skill: RepoSkill, copy: RepoCopy) { return 'copy\u0001' + repo.id + '\u0001' + skill.path + '\u0001' + (copy.installedRoot || '') + '\u0001' + (copy.installedWorkspace || ''); }
     function toggleSelected(key: string) {
@@ -932,9 +935,16 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       setBulk({ op, phase: 'preflight', items, results: [], policy: bulkPolicy });
       setModal({ type: 'bulk-review' });
     }
-    function openBulkInstall(picked: Array<{ repo: RepoView; skill: RepoSkill }> = selection.installs) {
-      const items: BulkItem[] = picked.filter(item => item.skill.status === 'available')
-        .map(item => ({ key: installKey(item.repo, item.skill), repo: item.repo, skill: item.skill, bucket: 'available' as BulkBucket }));
+    function openBulkInstall(picked: Array<{ repo: RepoView; skill: RepoSkill }> = selection.installTargets) {
+      const items: BulkItem[] = [];
+      const seen = new Set<string>();
+      for (const item of picked) {
+        if (!canBulkInstallSkill(item.skill)) continue;
+        const key = installKey(item.repo, item.skill);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({ key, repo: item.repo, skill: item.skill, bucket: 'available' as BulkBucket });
+      }
       if (items.length) scheduleBulk('install', items);
     }
     function openBulkCopies(op: 'update' | 'uninstall' | 'rollback', picked = selection.copies) {
@@ -1117,11 +1127,14 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       const op = state.op;
       setBulk(null); setModal(null);
       if (op === 'install') {
-        // 状态可能在批次失败后变化（别处已装上、仓库已刷新）；没有可重试项时必须给提示，
-        // 否则点了「重试失败项」会静默什么都不发生。
-        const targetable = items.filter(item => item.skill.status === 'available');
+        // 状态可能在批次失败后变化（已失效、已移除或变成无副本冲突）；从当前仓库列表取最新状态再筛选。
+        const targetable = items.flatMap(item => {
+          const currentRepo = repos.find(r => r.id === item.repo.id);
+          const currentSkill = currentRepo?.skills.find(s => s.path === item.skill.path);
+          return currentRepo && currentSkill && canBulkInstallSkill(currentSkill) ? [{ repo: currentRepo, skill: currentSkill }] : [];
+        });
         if (!targetable.length) { setFeedback({ key: 'repo.bulk.nothingToRetry' }); return; }
-        openBulkInstall(targetable.map(item => ({ repo: item.repo, skill: item.skill })));
+        openBulkInstall(targetable);
         return;
       }
       return preflightBulk(op as 'update' | 'uninstall' | 'rollback', items.map(item => ({ ...item, token: undefined, bucket: 'available' as BulkBucket, error: undefined })));
@@ -1187,11 +1200,26 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const selection = (() => {
       const installs: Array<{ repo: RepoView; skill: RepoSkill }> = [];
       const copies: Array<{ repo: RepoView; skill: RepoSkill; copy: RepoCopy }> = [];
+      const installTargets: Array<{ repo: RepoView; skill: RepoSkill }> = [];
+      const seenInstallTargets = new Set<string>();
       for (const repo of repos) for (const skill of repo.skills) {
-        if (selectedKeys[installKey(repo, skill)]) installs.push({ repo, skill });
-        for (const copy of copiesOf(skill)) if (selectedKeys[copyKey(repo, skill, copy)]) copies.push({ repo, skill, copy });
+        const iKey = installKey(repo, skill);
+        const hasInstallKey = !!selectedKeys[iKey];
+        if (hasInstallKey) installs.push({ repo, skill });
+        let hasCopyKey = false;
+        for (const copy of copiesOf(skill)) {
+          if (selectedKeys[copyKey(repo, skill, copy)]) {
+            copies.push({ repo, skill, copy });
+            hasCopyKey = true;
+          }
+        }
+        // 已勾选的副本所属技能也计入可批量安装的去重列表，支持二次批量安装到其他工作区。
+        if ((hasInstallKey || hasCopyKey) && !seenInstallTargets.has(iKey)) {
+          seenInstallTargets.add(iKey);
+          installTargets.push({ repo, skill });
+        }
       }
-      return { installs, copies };
+      return { installs, copies, installTargets };
     })();
     const selectionCount = selection.installs.length + selection.copies.length;
 
@@ -1554,7 +1582,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
 
     const bulkProgress = bulk && bulk.phase === 'running' ? h('div', { className: 'dssm-note', role: 'status', 'aria-live': 'polite' }, bulk.op === 'install' ? t('repo.installing') : bulk.op === 'uninstall' ? t('repo.uninstalling') : t('repo.bulk.replacing')) : null;
     const bulkEligible = {
-      install: selection.installs.filter(item => item.skill.status === 'available').length,
+      install: selection.installTargets.filter(item => canBulkInstallSkill(item.skill)).length,
       update: selection.copies.filter(item => item.copy.tracked && copyTarget(item.copy)).length,
       uninstall: selection.copies.filter(item => item.copy.canUninstall && copyTarget(item.copy)).length,
       rollback: selection.copies.filter(item => item.copy.canRollback && copyTarget(item.copy)).length,
@@ -1563,7 +1591,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const bulkBar = subsource === 'github' && selectionCount > 0 ? h('div', { className: 'dssm-bulk-bar', role: 'toolbar', 'aria-label': t('repo.bulk.toolbar') },
       h('span', { className: 'dssm-bulk-count' }, t('repo.bulk.selected', { count: selectionCount })),
       h('span', { className: 'dssm-bulk-count' }, t('repo.bulk.scope')),
-      selection.installs.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.install, onClick: () => openBulkInstall() }, t('repo.bulk.install', { count: bulkEligible.install })) : null,
+      selection.installTargets.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.install, onClick: () => openBulkInstall() }, t('repo.bulk.install', { count: bulkEligible.install })) : null,
       selection.copies.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.update, onClick: () => openBulkCopies('update') }, t('repo.bulk.update', { count: bulkEligible.update })) : null,
       selection.copies.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.uninstall, onClick: () => openBulkCopies('uninstall') }, t('repo.bulk.uninstall', { count: bulkEligible.uninstall })) : null,
       selection.copies.length ? h(PrimitiveButton, { variant: 'outline', size: 'sm', disabled: bulkDisabled || !bulkEligible.rollback, onClick: () => openBulkCopies('rollback') }, t('repo.bulk.rollback', { count: bulkEligible.rollback })) : null,
