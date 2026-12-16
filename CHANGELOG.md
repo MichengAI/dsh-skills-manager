@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.16] - 2026-12-16
+
+- **Verified compatibility with DeepSeek Harness `0.3.0-rc.3`**:
+  - **Latest host verified**: skill discovery, repository subscriptions and updates, workspace and project activation controls, and slash-command integration all work normally on DeepSeek Harness `0.3.0-rc.3`, preserving compatibility from `0.2.2-rc.1` up to before `0.4.0`;
+  - **Support matrix and documentation updated**: the verified host matrix now covers `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, and `0.3.0-rc.3`, with multi-language README compatibility notes updated to match.
+
 ## [1.5.15] - 2026-12-15
 
 ### GitHub Repository Row Metadata, Stars, and Updatable Skills Summary
