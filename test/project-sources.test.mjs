@@ -31,6 +31,7 @@ for (const key of [
   "DSH_ANTIGRAVITY_HOME",
 ])
   process.env[key] = join(temp, key);
+process.env.DSH_OFFICE_SKILLS_DIR = join(temp, "office-assets");
 const core = await import("../lib/core.js");
 async function skill(path, name) {
   await mkdir(path, { recursive: true });
@@ -39,6 +40,7 @@ async function skill(path, name) {
   return file;
 }
 try {
+  await skill(join(process.env.DSH_OFFICE_SKILLS_DIR, "office"), "office");
   const source = await readFile(new URL("../lib/core.js", import.meta.url), "utf8");
   const rankSources = new Function(source.slice(source.indexOf("const EXTERNAL_SOURCE_ORDER"), source.indexOf("const PROJECT_SOURCES")) + "; return rankSources;")();
   assert.throws(() => rankSources([{ key: "newcomer" }], 210), /newcomer/, "单个未知来源也必须明确报错");
