@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.18] - 2026-12-17
+
+- **Verified compatibility with DeepSeek Harness `0.3.0-rc.4`**:
+  - **Latest host verified**: skill discovery, repository subscriptions and updates, workspace and project activation controls, and slash-command integration all work normally on DeepSeek Harness `0.3.0-rc.4`, preserving compatibility from `0.2.2-rc.1` up to before `0.4.0`;
+  - **Support matrix and documentation updated**: the verified host matrix now covers `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, and `0.3.0-rc.4`, with multi-language README compatibility notes updated to match.
+
 ## [1.5.17] - 2026-12-17
 
 ### Layout Fixes for Long Paths and Labels in Dropdown Controls
