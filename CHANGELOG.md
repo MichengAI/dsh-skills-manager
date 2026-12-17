@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.17] - 2026-12-17
+
+### Layout Fixes for Long Paths and Labels in Dropdown Controls
+
+- **Keep long workspace paths and source filters within the settings panel**: in **Project skills** and **Global skills** (as well as repository filter toolbars), selecting a workspace path or custom source with a very long name or path no longer stretches the dropdown button past the right edge of the settings dialog or pushes the search box and toolbar buttons out of view (#118). Long dropdown labels now truncate smoothly with an ellipsis while keeping the status filter, search input, and action buttons visible and usable on DeepSeek Harness `0.3.x`.
+- **Prevent modal form dropdowns from overflowing dialogs**: dropdown selectors inside skill creation, import, move, and source folder dialogs now stay bounded to the dialog width and truncate overly long workspace names or paths cleanly instead of expanding past the modal border.
+
 ## [1.5.16] - 2026-12-16
 
 - **Verified compatibility with DeepSeek Harness `0.3.0-rc.3`**:
