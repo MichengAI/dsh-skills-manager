@@ -3597,17 +3597,74 @@ export async function setCategoryEnabled(key: string, categoryId: string, enable
   return { root: ready.rootKey, categoryId: categoryId || null, enabled: enabled === true, changed: changedNames.length, skipped };
 }
 
-async function safeExistingEntryPaths(root: string, name: string) {
+/** 检查从 root 到 target 之间每一级已存在的子路径是否安全（禁止符号链接，且祖先段须为目录）。 */
+async function inspectIntermediateAncestor(
+  root: string,
+  target: string,
+  requireDirectory: boolean,
+): Promise<{ unsafe?: string; nonDirectory?: string }> {
+  const rootPath = resolve(root);
+  const targetPath = resolve(target);
+  if (!isSameOrDescendant(rootPath, targetPath) || rootPath === targetPath) return {};
+  const rel = relative(rootPath, targetPath);
+  const parts = rel.split(sep).filter(Boolean);
+  let cursor = rootPath;
+  for (let i = 0; i < parts.length; i++) {
+    cursor = join(cursor, parts[i]);
+    const st = await lstatOrNull(cursor);
+    if (!st) break;
+    if (st.isSymbolicLink()) return { unsafe: cursor };
+    if (requireDirectory && !st.isDirectory()) return { nonDirectory: cursor };
+  }
+  return {};
+}
+
+async function hasSymbolicLinkSegment(root: string, target: string): Promise<boolean> {
+  const result = await inspectIntermediateAncestor(root, target, false);
+  return Boolean(result.unsafe);
+}
+
+async function safeExistingEntryPaths(
+  root: string,
+  name: string,
+  options: { allowNested?: boolean } = {},
+) {
   const paths: {path: string; fileName: string; recursive: boolean}[] = [];
-  const bundle = entryPath(root, name);
-  if (bundle === null) return paths;
-  const flat = resolve(root, `${name}.md`);
+  const rootPath = resolve(root);
+  let bundle: string | null = null;
+  let allowFlat = false;
+
+  if (options.allowNested) {
+    if (!validDiscoveryName(name)) return paths;
+    if (name === ".") {
+      // 公共 Agent 根目录自带 SKILL.md 时，仅定位该文档本身，避免把整个根目录当技能移走。
+      const rootDoc = join(rootPath, "SKILL.md");
+      const rootDocStat = await lstatOrNull(rootDoc);
+      if (rootDocStat && (rootDocStat.isFile() || rootDocStat.isSymbolicLink()))
+        paths.push({ path: rootDoc, fileName: "SKILL.md", recursive: false });
+      return paths;
+    }
+    const parts = name.split("/");
+    const candidate = resolve(rootPath, ...parts);
+    if (!isSameOrDescendant(rootPath, candidate) || rootPath === candidate) return paths;
+    bundle = candidate;
+    // discoverReadonlyEntries 仅在顶层（depth === 0）识别单文件 .md 技能，嵌套 .md 不作为技能删除。
+    allowFlat = parts.length === 1;
+  } else {
+    bundle = entryPath(rootPath, name);
+    if (bundle === null) return paths;
+    allowFlat = true;
+  }
+
   const bundleStat = await lstatOrNull(bundle);
   if (bundleStat && (bundleStat.isDirectory() || bundleStat.isSymbolicLink()))
     paths.push({ path: bundle, fileName: name, recursive: true });
-  const flatStat = await lstatOrNull(flat);
-  if (flatStat && (flatStat.isFile() || flatStat.isSymbolicLink()))
-    paths.push({ path: flat, fileName: `${name}.md`, recursive: false });
+  if (allowFlat) {
+    const flat = resolve(rootPath, `${name}.md`);
+    const flatStat = await lstatOrNull(flat);
+    if (flatStat && (flatStat.isFile() || flatStat.isSymbolicLink()))
+      paths.push({ path: flat, fileName: `${name}.md`, recursive: false });
+  }
   return paths;
 }
 
@@ -3646,7 +3703,9 @@ async function publishTrashStage(stage: string, finalPath: string, metadata: Tra
   await fs.mkdir(finalPath);
   try {
     for (const fileName of metadata.entries) {
-      await fs.cp(join(stage, fileName), join(finalPath, fileName), {
+      const destEntry = join(finalPath, fileName);
+      await fs.mkdir(dirname(destEntry), { recursive: true });
+      await fs.cp(join(stage, fileName), destEntry, {
         recursive: true,
         dereference: false,
         errorOnExist: true,
@@ -3772,12 +3831,13 @@ async function deleteSkillImpl(root: RootInput, name: string, log?: Log, options
       code: "error.skill.notFound",
       params: { name },
     };
-  const targets = (await safeExistingEntryPaths(definition.path, name))
+  const allowNested = definition.key === "agents";
+  const targets = (await safeExistingEntryPaths(definition.path, name, { allowNested }))
     .filter(target => !options.repositoryEntryOnly || target.fileName === name);
   if (!targets.length) return { ok: false, error: `技能不存在: ${name}`, code: "error.skill.notFound", params: { name } };
-  if (definition.key === "agents") {
+  if (allowNested) {
     for (const target of targets) {
-      if ((await lstatOrNull(target.path))?.isSymbolicLink())
+      if (await hasSymbolicLinkSegment(definition.path, target.path))
         return { ok: false, error: `技能目录不安全，拒绝写入: ${target.path}`, code: "error.root.unsafe", params: { path: target.path } };
     }
   } else {
@@ -3796,6 +3856,7 @@ async function deleteSkillImpl(root: RootInput, name: string, log?: Log, options
   try {
     for (const target of targets) {
       const destination = join(stage, target.fileName);
+      await fs.mkdir(dirname(destination), { recursive: true });
       inFlight = destination;
       const transferred = await movePathWithFallback(
         target.path,
@@ -3914,7 +3975,8 @@ export async function restoreTrash(id: string, log?: Log, options: MutationOptio
   if (!definition || definition.ok === false)
     return definition || readonlyError("restore");
   const root = definition.path;
-  const conflicts = await safeExistingEntryPaths(root, metadata.name);
+  const allowNested = definition.key === "agents";
+  const conflicts = await safeExistingEntryPaths(root, metadata.name, { allowNested });
   if (conflicts.length)
     return {
       ok: false,
@@ -3922,21 +3984,86 @@ export async function restoreTrash(id: string, log?: Log, options: MutationOptio
       code: "error.trash.conflict",
       params: { name: metadata.name },
     };
-  await fs.mkdir(root, { recursive: true });
   const itemRoot = join(trashRootPath(), id);
+  const resolvedRoot = resolve(root);
+  if (
+    !metadata.entries.length ||
+    (allowNested ? !validDiscoveryName(metadata.name) : entryPath(resolvedRoot, metadata.name) === null)
+  ) {
+    throw codedError("回收站条目路径非法", "error.trash.invalid", { id });
+  }
+  const allowedEntries =
+    metadata.name === "."
+      ? new Set(["SKILL.md"])
+      : allowNested && metadata.name.includes("/")
+        ? new Set([metadata.name])
+        : new Set([metadata.name, `${metadata.name}.md`]);
+  const seenEntries = new Set<string>();
+  const planned: { source: string; destination: string; destParent: string }[] = [];
+  for (const fileName of metadata.entries) {
+    const source = join(itemRoot, fileName);
+    const destination = join(root, fileName);
+    if (
+      typeof fileName !== "string" ||
+      !allowedEntries.has(fileName) ||
+      seenEntries.has(fileName) ||
+      !isSameOrDescendant(itemRoot, source) ||
+      itemRoot === source ||
+      !isSameOrDescendant(resolvedRoot, destination) ||
+      resolvedRoot === destination
+    )
+      throw codedError("回收站条目路径非法", "error.trash.invalid", { id });
+    seenEntries.add(fileName);
+    const destParent = dirname(destination);
+    if (allowNested && destParent !== resolvedRoot) {
+      const parentCheck = await inspectIntermediateAncestor(resolvedRoot, destParent, true);
+      if (parentCheck.unsafe) {
+        return {
+          ok: false,
+          error: `技能目录不安全，拒绝写入: ${destParent}`,
+          code: "error.root.unsafe",
+          params: { path: destParent },
+        };
+      }
+      if (parentCheck.nonDirectory) {
+        return {
+          ok: false,
+          error: `无法恢复，同名技能已存在: ${metadata.name}`,
+          code: "error.trash.conflict",
+          params: { name: metadata.name },
+        };
+      }
+    }
+    if (await lstatOrNull(destination)) {
+      return {
+        ok: false,
+        error: `无法恢复，同名技能已存在: ${metadata.name}`,
+        code: "error.trash.conflict",
+        params: { name: metadata.name },
+      };
+    }
+    planned.push({ source, destination, destParent });
+  }
+  const rootAlreadyExisted = Boolean(await lstatOrNull(resolvedRoot));
+  await fs.mkdir(root, { recursive: true });
+  const createdDirs: string[] = [];
   const moved = [];
   let committed = false;
   try {
-    for (const fileName of metadata.entries) {
-      const source = join(itemRoot, fileName);
-      const destination = join(root, fileName);
-      if (
-        !isSameOrDescendant(itemRoot, source) ||
-        !isSameOrDescendant(root, destination)
-      )
-        throw codedError("回收站条目路径非法", "error.trash.invalid", { id });
-      await movePathWithFallback(source, destination, options.renameOptions);
-      moved.push({ source, destination });
+    for (const entry of planned) {
+      if (allowNested && entry.destParent !== resolvedRoot) {
+        // 仅记录本次实际新建的空祖先目录，失败回滚时按从深到浅顺序清理。
+        let cursor = resolvedRoot;
+        for (const part of relative(resolvedRoot, entry.destParent).split(sep).filter(Boolean)) {
+          cursor = join(cursor, part);
+          if (!(await lstatOrNull(cursor))) {
+            await fs.mkdir(cursor);
+            createdDirs.push(cursor);
+          }
+        }
+      }
+      await movePathWithFallback(entry.source, entry.destination, options.renameOptions);
+      moved.push(entry);
     }
     if (options.repositoryRestore) {
       // Atomic success receipt: deleting a Trash entry is NOT evidence that its
@@ -3954,6 +4081,9 @@ export async function restoreTrash(id: string, log?: Log, options: MutationOptio
         item.source,
         options.renameOptions,
       ).catch(() => undefined);
+    for (const dir of createdDirs.reverse())
+      await fs.rmdir(dir).catch(() => undefined);
+    if (!rootAlreadyExisted) await fs.rmdir(resolvedRoot).catch(() => undefined);
     throw error;
   }
 }

@@ -348,6 +348,125 @@ try {
     false,
     "bundle 资源和依赖树不占用遍历预算",
   );
+
+  // 公共 Agent 嵌套子目录技能与根 SKILL.md 删除/恢复回归（issue #117）
+  await skill(join(agents.path, "team", "nested-delete"), "nested-delete");
+  await skill(join(agents.path, "team", "sibling"), "sibling");
+  await writeFile(
+    join(agents.path, "SKILL.md"),
+    "---\nname: agents-root-skill\ndescription: 公共 Agent 根技能\n---\n根正文\n",
+    "utf8",
+  );
+
+  const deletedNested = await core.deleteSkill(agents.path, "team/nested-delete");
+  assert.equal(deletedNested.name, "team/nested-delete", "公共 Agent 嵌套技能可移入回收站");
+  assert.equal(
+    await core.resolveEntry(agents.path, "team/nested-delete"),
+    null,
+    "嵌套技能移入回收站后原路径已移除",
+  );
+  assert.ok(
+    await core.resolveEntry(agents.path, "team/sibling"),
+    "同组兄弟技能不受删除影响",
+  );
+  const restoredNested = await core.restoreTrash(deletedNested.id);
+  assert.equal(restoredNested.name, "team/nested-delete", "嵌套技能可从回收站恢复");
+  assert.ok(
+    await core.resolveEntry(agents.path, "team/nested-delete"),
+    "恢复后嵌套技能回到原目录",
+  );
+
+  // 恢复目标已存在同名嵌套技能时必须报冲突而非覆盖
+  const deletedNestedAgain = await core.deleteSkill(agents.path, "team/nested-delete");
+  await skill(join(agents.path, "team", "nested-delete"), "nested-conflict");
+  assert.equal(
+    (await core.restoreTrash(deletedNestedAgain.id)).code,
+    "error.trash.conflict",
+    "嵌套技能恢复冲突必须被拦截",
+  );
+  await core.permanentlyDeleteTrash(deletedNestedAgain.id);
+
+  // 公共 Agent 根 SKILL.md（"."）仅移走根文档，绝不移动整个 .agents/skills 目录
+  const deletedRootDoc = await core.deleteSkill(agents.path, ".");
+  assert.equal(deletedRootDoc.name, ".", "公共 Agent 根 SKILL.md 可移入回收站");
+  assert.equal(await core.resolveEntry(agents.path, "."), null, "根 SKILL.md 已移走");
+  assert.ok(
+    await core.resolveEntry(agents.path, "team/sibling"),
+    "移走根 SKILL.md 不影响公共 Agent 下其他技能",
+  );
+  const restoredRootDoc = await core.restoreTrash(deletedRootDoc.id);
+  assert.equal(restoredRootDoc.name, ".", "根 SKILL.md 可从回收站恢复");
+  assert.equal(
+    (await core.skillDetail("agents", ".")).body,
+    "根正文",
+    "恢复后根 SKILL.md 内容完整",
+  );
+
+  // 嵌套路径中任一级祖先是目录链接时，必须拒绝删除并保持外部目标完好
+  const linkedGroupTarget = await skill(join(temp, "external-group", "inner"), "external-inner");
+  await link(join(temp, "external-group"), join(agents.path, "linked-group"));
+  assert.equal(
+    (await core.deleteSkill(agents.path, "linked-group/inner")).code,
+    "error.root.unsafe",
+    "祖先为目录链接的嵌套技能禁止删除",
+  );
+  assert.match(
+    await readFile(join(linkedGroupTarget, "SKILL.md"), "utf8"),
+    /external-inner/,
+  );
+
+  // dsh 非递归根依然拒绝嵌套与点号路径
+  assert.equal(
+    (await core.deleteSkill(dsh.path, "team/nested-delete")).code,
+    "error.skill.notFound",
+    "DSH 根继续拒绝嵌套名称删除",
+  );
+  assert.equal(
+    (await core.deleteSkill(dsh.path, ".")).code,
+    "error.skill.notFound",
+    "DSH 根继续拒绝点号路径删除",
+  );
+
+  // 嵌套条目删除后，若恢复前祖先目录被替换成 junction/普通文件或 metadata 被篡改，必须拒绝恢复
+  await skill(join(agents.path, "hijack-group", "item"), "hijack-item");
+  const hijackedTrash = await core.deleteSkill(agents.path, "hijack-group/item");
+  assert.equal(hijackedTrash.name, "hijack-group/item");
+  await rm(join(agents.path, "hijack-group"), { recursive: true, force: true });
+  const hijackOutside = join(temp, "hijack-outside");
+  await mkdir(hijackOutside, { recursive: true });
+  await link(hijackOutside, join(agents.path, "hijack-group"));
+  assert.equal(
+    (await core.restoreTrash(hijackedTrash.id)).code,
+    "error.root.unsafe",
+    "恢复时父目录为 junction 必须拒绝写入外部目录",
+  );
+  await rm(join(agents.path, "hijack-group"), { recursive: true, force: true });
+  await writeFile(join(agents.path, "hijack-group"), "occupied", "utf8");
+  assert.equal(
+    (await core.restoreTrash(hijackedTrash.id)).code,
+    "error.trash.conflict",
+    "恢复时祖先路径被普通文件占用应报冲突",
+  );
+  await rm(join(agents.path, "hijack-group"), { force: true });
+  await writeFile(
+    join(core.trashRootPath(), hijackedTrash.id, "metadata.json"),
+    JSON.stringify({
+      version: 2,
+      id: hijackedTrash.id,
+      name: "hijack-group/item",
+      deletedAt: new Date().toISOString(),
+      entries: ["other-group/escape"],
+      root: { key: "agents", scope: "user", label: "公共 Agent" },
+    }),
+    "utf8",
+  );
+  await assert.rejects(
+    core.restoreTrash(hijackedTrash.id),
+    (err) => err && err.code === "error.trash.invalid",
+    "metadata.entries 与 metadata.name 不绑定时拒绝恢复",
+  );
+  await core.permanentlyDeleteTrash(hijackedTrash.id);
+
   console.log("只读递归发现、外部链接、项目加载、策略与写边界回归通过");
 } finally {
   await rm(temp, { recursive: true, force: true });
