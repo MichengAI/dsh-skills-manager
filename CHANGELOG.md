@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.19] - 2026-12-19
+
+### Shared Agent Nested Skill Deletion and In-Dialog Error Feedback
+
+- **Delete and restore nested and root Shared Agent skills**: skills inside subdirectories under Shared Agent (`.agents/skills`) as well as a root-level `SKILL.md` can now be moved to Trash and restored back to their original location without affecting sibling skills (#117). Directory links and junctions continue to be rejected safely on delete and restore.
+- **Show confirmation and form errors inside the open dialog**: when moving a skill to Trash, permanently deleting a Trash item, deleting or editing a category, creating a skill, or saving a skill note fails, the error message now appears directly inside the active dialog instead of behind the backdrop (#117). Reopening or cancelling a dialog clears previous errors cleanly, and failures from requests still finishing after a dialog is closed appear on the main page.
+
 ## [1.5.18] - 2026-12-17
 
 - **Verified compatibility with DeepSeek Harness `0.3.0-rc.4`**:
