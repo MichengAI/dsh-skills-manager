@@ -132,6 +132,40 @@ for (const key of zhKeys) {
   );
 }
 
+// ru 词典覆盖 en 的全部键；计数的 CLDR 类别 one/few/many/other 齐全。
+const PLURAL_BASES = [
+  "summary.group",
+  "summary.total",
+  "summary.enabled",
+  "summary.disabled",
+  "summary.shadowed",
+  "summary.invalid",
+  "upload.selected",
+  "customSource.skillCount",
+  "repo.skillCount",
+];
+ok(DICT.ru !== undefined, "factory exports the ru dictionary");
+for (const key of enKeys) {
+  ok(key in DICT.ru, "ru dictionary covers en key: " + key);
+}
+for (const base of PLURAL_BASES) {
+  for (const category of ["one", "few", "many", "other"]) {
+    ok(base + "." + category in DICT.ru, "ru plural form exists: " + base + "." + category);
+  }
+}
+for (const key of enKeys) {
+  if (!(key in DICT.ru)) continue;
+  sameSet(
+    placeholders(DICT.en[key]),
+    placeholders(DICT.ru[key]),
+    'placeholder set of "' + key + '" matches across en/ru',
+  );
+  ok(
+    typeof DICT.ru[key] === "string" && DICT.ru[key].length > 0,
+    'ru value of "' + key + '" is a non-empty string',
+  );
+}
+
 const hostSources = await Promise.all([
   readFile(new URL("../lib/core.js", import.meta.url), "utf8"),
   readFile(new URL("../lib/index.js", import.meta.url), "utf8"),
@@ -1172,10 +1206,11 @@ ok(
 );
 
 // 界面语言覆盖系统默认区域；多条警告使用对应语言的分隔符。
-for (const lang of ["zh", "en"]) {
+for (const lang of ["zh", "en", "ru"]) {
   const translator = (key, params = {}) => (DICT[lang][key] || key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? ""));
   const date = "2026-09-12T13:04:05Z";
-  eq(bundle.formatTrashTime?.(translator, date), new Date(date).toLocaleString(lang === "zh" ? "zh-CN" : "en-US"), `${lang} trash time follows UI language`);
+  const expectedLocale = lang === "zh" ? "zh-CN" : lang === "ru" ? "ru-RU" : "en-US";
+  eq(bundle.formatTrashTime?.(translator, date), new Date(date).toLocaleString(expectedLocale), `${lang} trash time follows UI language`);
   const result = summarizeImportResult(translator, { imported: [{ name: "alpha", warnings: ["first", "second"] }] });
   ok(result.text.includes(lang === "zh" ? "first；second" : "first; second"), `${lang} warning separator follows UI language`);
 }
@@ -1196,5 +1231,20 @@ eq(bundle.formatTrashTime(britishT, britishDate), new Date(britishDate).toLocale
 // 宿主仅提供 snapshot 属性时同样能解析有效区域
 bundle.apply({ ...fakeCtx, effect() {}, locale: { ...fakeCtx.locale, snapshot: { active: "de-DE" } } });
 eq(bundle.formatTrashTime(britishT, britishDate), new Date(britishDate).toLocaleString("de-DE"), "宿主仅提供 snapshot 属性时正常解析有效区域");
+
+// ── ru：计数键随宿主语言切换 CLDR 类别 one/few/many/other ──
+bundle.apply({ ...fakeCtx, effect() {}, locale: { ...fakeCtx.locale, getLocale() { return { active: "ru", revision: 1, locales: [] }; } } });
+eq(countKey("summary.total", 1), "summary.total.one", "ru 1 selects one");
+eq(countKey("summary.total", 2), "summary.total.few", "ru 2 selects few");
+eq(countKey("summary.total", 4), "summary.total.few", "ru 4 selects few");
+eq(countKey("summary.total", 5), "summary.total.many", "ru 5 selects many");
+eq(countKey("summary.total", 11), "summary.total.many", "ru 11 selects many");
+eq(countKey("summary.total", 21), "summary.total.one", "ru 21 selects one");
+eq(countKey("summary.total", 0), "summary.total.many", "ru 0 selects many");
+eq(countKey("summary.total", 1.5), "summary.total.other", "ru fraction selects other");
+eq(countKey("upload.selected", 3), "upload.selected.few", "ru upload 3 selects few");
+eq(countKey("customSource.skillCount", 5), "customSource.skillCount.many", "ru custom source count 5 selects many");
+eq(countKey("summary.total", 2), "summary.total.few", "ru stays few after re-read");
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
