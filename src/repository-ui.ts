@@ -33,7 +33,7 @@ export const repositoryLocales = {
     "repo.catalog.installRefreshWarning": "技能已安装并启用，但列表刷新失败。请重新打开发现页；不要重复安装。",
     "repo.catalog.uninstallRefreshWarning": "技能已移入回收站，但列表刷新失败。请刷新技能列表或重新打开设置页；不要重复卸载。",
     "repo.installElsewhere": "安装到其他位置", "repo.destinationUnavailable": "原项目未登记或目录不可用，无法管理此副本。请在侧栏重新登记原项目后刷新。", "repo.scope.user": "全局", "repo.scope.project": "项目", "repo.scope.preset": "预设", "repo.source.dsh": "DSH", "repo.source.agents": "Shared Agent",
-    "repo.refreshing": "正在检查更新…", "repo.refreshed": "刷新与更新检查完成", "repo.partialRefreshFailed": "部分仓库检查更新失败（{names}），其余已完成", "repo.detailLoading": "正在读取技能说明…",
+    "repo.refreshing": "正在检查更新…", "repo.refreshed": "刷新与更新检查完成", "repo.partialRefreshFailed": "部分仓库检查更新失败（{names}），其余已完成", "repo.listSeparator": "、", "repo.brandTitle": "{brand} 仓库", "repo.detailLoading": "正在读取技能说明…",
     "repo.local": "本机", "repo.source": "安装来源", "repo.update": "可更新", "repo.review": "查看更新", "repo.rollback": "恢复上一版", "repo.confirmUpdate": "备份并更新", "repo.confirmRollback": "备份并恢复", "repo.overwrite": "备份本地修改并替换", "repo.modified": "检测到本地修改。替换会覆盖当前文件，原文件将完整备份，可恢复。", "repo.noChanges": "文件内容没有变化。", "repo.added": "新增", "repo.removed": "删除", "repo.modifiedFile": "修改", "repo.updating": "更新中…", "repo.updateProgress": "正在校验、备份并替换，请稍候…", "repo.updateSuccess": "更新完成，已保留上一版备份。", "repo.rollbackSuccess": "已恢复上一版。", "repo.manageUpdate": "管理更新", "error.repo.modified": "存在本地修改，请预览并确认备份后替换。",
     "scope.repositories": "发现技能", "repo.add": "添加仓库", "repo.manage": "管理仓库", "repo.refresh": "刷新并检查更新", "repo.checkUpdates": "检查更新", "repo.updPanel.title": "{count} 个技能可更新", "repo.updPanel.sub": "{copies} 个安装副本 · {repos} 个仓库", "repo.updPanel.bulk": "批量更新 {count} 个副本", "repo.updPanel.hint": "更新前自动备份旧版本，可随时恢复上一版；本地有改动的技能会先提示确认。", "repo.openRemote": "打开仓库主页 {name}", "repo.save": "添加并扫描",
     "repo.subsource.github": "Git 仓库", "repo.subsource.skillsh": "skills.sh", "repo.subsource.clawhub": "ClawHub", "repo.subsource.popular": "热门下载 Top 100", "repo.catalog.states": "全部状态", "repo.catalog.uninstalled": "未安装", "repo.catalog.searchClawhub": "搜索 ClawHub 技能", "repo.catalog.searchLoading": "正在搜索 ClawHub…", "repo.catalog.searchEmpty": "没有找到匹配的 ClawHub 技能。", "repo.catalog.searchError": "ClawHub 搜索失败，请重试。", "repo.catalog.searchSkillsh": "搜索 skills.sh 技能", "repo.catalog.skillshLoading": "正在搜索 skills.sh…", "repo.catalog.skillshEmpty": "没有找到匹配的 skills.sh 技能。", "repo.catalog.skillshError": "skills.sh 搜索失败，请重试。", "repo.sort.installs": "安装量从高到低", "repo.sort.name": "名称 A-Z", "repo.subsource.catalogNote": "ClawHub 下载量榜 · 最多 100 条，仅对当前显示条目排序", "repo.catalog.empty": "ClawHub 当前没有匹配的技能。", "repo.catalog.loading": "正在加载 ClawHub 榜单…", "repo.catalog.loadError": "ClawHub 榜单加载失败。请检查网络后重试。", "repo.catalog.retry": "重试", "repo.catalog.loadingMore": "正在加载更多…", "repo.catalog.downloads": "下载", "repo.catalog.installs": "安装", "repo.catalog.stars": "星标",
@@ -68,7 +68,7 @@ export const repositoryLocales = {
     "repo.catalog.installRefreshWarning": "Installed and enabled, but the list could not refresh. Reopen Discover Skills; do not install again.",
     "repo.catalog.uninstallRefreshWarning": "Moved to trash, but the list could not refresh. Refresh the skill list or reopen Settings; do not uninstall again.",
     "repo.installElsewhere": "Install elsewhere", "repo.destinationUnavailable": "The original project is unregistered or unavailable. Re-register it in the sidebar and refresh to manage this copy.", "repo.scope.user": "Global", "repo.scope.project": "Project", "repo.scope.preset": "Preset", "repo.source.dsh": "DSH", "repo.source.agents": "Shared Agent",
-    "repo.refreshing": "Checking updates…", "repo.refreshed": "Refresh and update check completed", "repo.partialRefreshFailed": "Failed to check updates for some repositories ({names}); others completed.", "repo.detailLoading": "Loading skill instructions…",
+    "repo.refreshing": "Checking updates…", "repo.refreshed": "Refresh and update check completed", "repo.partialRefreshFailed": "Failed to check updates for some repositories ({names}); others completed.", "repo.listSeparator": ", ", "repo.brandTitle": "{brand} repository", "repo.detailLoading": "Loading skill instructions…",
     "repo.local": "Local", "repo.source": "Installed from", "repo.update": "Update available", "repo.review": "Review update", "repo.rollback": "Restore previous version", "repo.confirmUpdate": "Back up and update", "repo.confirmRollback": "Back up and restore", "repo.overwrite": "Back up local edits and replace", "repo.modified": "Local edits detected. Replacement overwrites current files and keeps a complete backup for restoration.", "repo.noChanges": "No file changes.", "repo.added": "Added", "repo.removed": "Removed", "repo.modifiedFile": "Modified", "repo.updating": "Updating…", "repo.updateProgress": "Verifying, backing up and replacing files. Please wait…", "repo.updateSuccess": "Updated. Previous version backed up.", "repo.rollbackSuccess": "Previous version restored.", "repo.manageUpdate": "Manage updates", "error.repo.modified": "Local edits detected. Review and confirm replacement with a backup.",
     "scope.repositories": "Discover Skills", "repo.add": "Add repository", "repo.manage": "Manage repositories", "repo.refresh": "Refresh & check updates", "repo.checkUpdates": "Check updates", "repo.updPanel.title": "Skills with updates: {count}", "repo.updPanel.sub": "Installed copies: {copies} · Repositories: {repos}", "repo.updPanel.bulk": "Update copies ({count})", "repo.updPanel.hint": "Old versions are backed up before updating and can be restored; locally modified skills ask for confirmation first.", "repo.openRemote": "Open repository home {name}", "repo.save": "Add and scan",
     "repo.subsource.github": "Git Repos", "repo.subsource.skillsh": "skills.sh", "repo.subsource.clawhub": "ClawHub", "repo.subsource.popular": "Top 100 by downloads", "repo.catalog.states": "All statuses", "repo.catalog.uninstalled": "Not installed", "repo.catalog.searchClawhub": "Search ClawHub skills", "repo.catalog.searchLoading": "Searching ClawHub…", "repo.catalog.searchEmpty": "No matching ClawHub skills were found.", "repo.catalog.searchError": "ClawHub search failed. Please retry.", "repo.catalog.searchSkillsh": "Search skills.sh", "repo.catalog.skillshLoading": "Searching skills.sh…", "repo.catalog.skillshEmpty": "No matching skills.sh skills were found.", "repo.catalog.skillshError": "skills.sh search failed. Please retry.", "repo.sort.installs": "Installs: high to low", "repo.sort.name": "Name A–Z", "repo.subsource.catalogNote": "ClawHub download ranking · Up to 100; sort only displayed items", "repo.catalog.empty": "No matching skills were returned by ClawHub.", "repo.catalog.loading": "Loading ClawHub ranking…", "repo.catalog.loadError": "Failed to load the ClawHub ranking. Check your connection and retry.", "repo.catalog.retry": "Retry", "repo.catalog.loadingMore": "Loading more…", "repo.catalog.downloads": "downloads", "repo.catalog.installs": "installs", "repo.catalog.stars": "stars",
@@ -112,6 +112,8 @@ export const repositoryLocales = {
     "repo.refreshing": "Проверка обновлений…",
     "repo.refreshed": "Обновление списка и проверка обновлений завершены",
     "repo.partialRefreshFailed": "Не удалось проверить обновления для некоторых репозиториев ({names}); остальные завершены.",
+    "repo.listSeparator": ", ",
+    "repo.brandTitle": "Репозиторий {brand}",
     "repo.detailLoading": "Загрузка инструкций навыка…",
     "repo.local": "Локальный",
     "repo.source": "Установлено из",
@@ -942,9 +944,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
             } else if (failed.length === selected.length) {
               setFeedback({ error: true, payload: lastError });
             } else {
-              const loc = (getLocale?.() || (typeof navigator !== "undefined" ? navigator.language : "") || "zh").toLowerCase();
-              const sep = loc.startsWith("en") ? ", " : "、";
-              setFeedback({ error: true, key: "repo.partialRefreshFailed", params: { names: failed.join(sep) } });
+              setFeedback({ error: true, key: "repo.partialRefreshFailed", params: { names: failed.join(t("repo.listSeparator")) } });
             }
           }
         } finally {
@@ -1099,11 +1099,9 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         path = "M23.546 10.93L13.067.452a1.55 1.55 0 0 0-2.188 0L8.708 2.627l2.76 2.76a1.838 1.838 0 0 1 2.327 2.341l2.658 2.66a1.838 1.838 0 0 1 1.9 3.039a1.837 1.837 0 0 1-2.6 0a1.85 1.85 0 0 1-.404-1.996L12.86 8.955v6.525c.176.086.342.203.488.348a1.85 1.85 0 0 1 0 2.6a1.844 1.844 0 0 1-2.609 0a1.834 1.834 0 0 1 0-2.598c.182-.18.387-.316.605-.406V8.835a1.834 1.834 0 0 1-.996-2.41L7.636 3.7L.45 10.881c-.6.605-.6 1.584 0 2.189l10.48 10.477a1.545 1.545 0 0 0 2.186 0l10.43-10.43a1.544 1.544 0 0 0 0-2.187";
       }
 
-      const loc = (getLocale?.() || (typeof navigator !== "undefined" ? navigator.language : "") || "zh").toLowerCase();
-      const suffix = loc.startsWith("en") ? " repository" : " 仓库";
       const [vx, vy, vw, vh] = viewBox.split(" ").map(Number);
       const paddedViewBox = `${vx - 1} ${vy - 1} ${vw + 2} ${vh + 2}`;
-      return h("span", { className: "dssm-source-brand", title: brand + suffix },
+      return h("span", { className: "dssm-source-brand", title: t("repo.brandTitle", { brand }) },
         h("svg", { viewBox: paddedViewBox, width: size, height: size, fill: "currentColor", "aria-hidden": true, style: { overflow: "visible" } },
           h("path", { d: path })
         )

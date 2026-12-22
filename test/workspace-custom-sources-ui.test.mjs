@@ -182,9 +182,10 @@ try {
   }
   const find = (pred, root = tree) => nodes(root).find(pred);
   const settle = async () => { render(); while (effects.length) effects.splice(0).forEach((fn) => fn()); await tick(); await tick(); render(); };
+  const hasTabLabel = (label, name) => label === name || (Array.isArray(label) && label.some((part) => part === name || (part?.props?.className === "dssm-scope-tab-label" && part.children?.includes(name))));
   const tab = async (name) => {
     const tabs = find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items));
-    const option = tabs.props.items.find((item) => item.label === name || (Array.isArray(item.label) && item.label.includes(name)));
+    const option = tabs.props.items.find((item) => hasTabLabel(item.label, name));
     tabs.props.onChange(option.value); await settle();
   };
 

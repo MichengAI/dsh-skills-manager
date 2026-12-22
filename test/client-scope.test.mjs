@@ -156,7 +156,8 @@ try {
   const find = (predicate) => nodes().find(predicate);
   const rows = () => nodes().filter((node) => node.props.className === "dssm-name").map((node) => node.children[0]);
   const change = (label, value) => { find((node) => node.props["aria-label"] === label).props.onChange({ target: { value } }); render(); };
-  const tab = (name) => { const tabs = find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items)); const option = tabs.props.items.find((item) => item.label === name || (Array.isArray(item.label) && item.label.includes(name))); tabs.props.onChange(option.value); render(); };
+  const hasTabLabel = (label, name) => label === name || (Array.isArray(label) && label.some((part) => part === name || (part?.props?.className === "dssm-scope-tab-label" && part.children?.includes(name))));
+  const tab = (name) => { const tabs = find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items)); const option = tabs.props.items.find((item) => hasTabLabel(item.label, name)); tabs.props.onChange(option.value); render(); };
   render(); effects.splice(0).forEach((effect) => effect());
   await new Promise((resolve) => setImmediate(resolve)); render();
   const groups = () => nodes().filter((node) => node.props.className === "dssm-source");

@@ -1206,6 +1206,100 @@ assert.ok(deletedCopyLeads.some(text => text.includes("repo.scope.preset · dele
   cursor = 0; ui = fallbackUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
   const fallbackCounts = all().filter(n => n.props.className === "dssm-count").map(n => n.children.join(""));
   assert.deepEqual(fallbackCounts, cases.map(([count]) => count === 1 ? `${count} навык` : `${count} навыков`), "未传 countKey 时保持 one/other 回退");
+
+  // ── ru：品牌图标 title 与多仓库部分刷新失败分隔符不得泄漏中文（P2-1 / P2-2） ──
+  const brandRepos = [
+    { id: "b-gh", owner: "example", name: "gh", url: "https://github.com/example/gh", skills: makeSkills(1) },
+    { id: "b-gl", owner: "example", name: "gl", url: "https://gitlab.com/example/gl", skills: makeSkills(1) },
+    { id: "b-gt", owner: "example", name: "gt", url: "https://gitee.com/example/gt", skills: makeSkills(1) },
+    { id: "b-ot", owner: "example", name: "ot", url: "https://git.example.com/example/ot", skills: makeSkills(1) },
+  ];
+  repos.splice(0, repos.length, ...brandRepos);
+  resetMount();
+  cursor = 0; ui = ruUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  flushEffects();
+  await new Promise(setImmediate);
+  flushEffects();
+  cursor = 0; ui = ruUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  const ruBrandTitles = all().filter(n => n.props.className === "dssm-source-brand").map(n => n.props.title);
+  assert.deepEqual(ruBrandTitles, [
+    "Репозиторий GitHub",
+    "Репозиторий GitLab",
+    "Репозиторий Gitee",
+    "Репозиторий Git",
+  ], "ru 品牌图标 title 必须走 repo.brandTitle，不得泄漏中文");
+  const zhT = (key, params = {}) => (repositoryLocales.zh[key] || key).replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? ""));
+  const zhUI = createRepositoryUI({
+    react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+    destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: (_t, e) => e?.error || e?.message }),
+    api, headers: {}, getLocale: () => "zh",
+    translateError: (_t, e) => e?.error || e?.message,
+  });
+  resetMount();
+  cursor = 0; ui = zhUI({ active: true, t: zhT, presetDestinations: [], onInstalled: async () => {} });
+  flushEffects();
+  await new Promise(setImmediate);
+  flushEffects();
+  cursor = 0; ui = zhUI({ active: true, t: zhT, presetDestinations: [], onInstalled: async () => {} });
+  assert.equal(all().find(n => n.props.className === "dssm-source-brand")?.props.title, "GitHub 仓库", "zh 品牌图标 title 保持中文格式");
+
+  // 多仓库部分刷新失败（2 个失败 + 1 个成功）：验证俄语用 ", " 而非 "、" 连接失败仓库名
+  const partialRepos = [
+    { id: "p-fail-1", owner: "example", name: "fail-a", url: "https://github.com/example/fail-a", skills: makeSkills(1) },
+    { id: "p-fail-2", owner: "example", name: "fail-b", url: "https://github.com/example/fail-b", skills: makeSkills(1) },
+    { id: "p-ok", owner: "example", name: "ok-c", url: "https://github.com/example/ok-c", skills: makeSkills(1) },
+  ];
+  const partialApi = async (path, options) => {
+    if (path.endsWith("/refresh")) {
+      const body = JSON.parse(options?.body || "{}");
+      if (body.id.startsWith("p-fail-")) return { error: { code: "error.repo.network", error: "network failed" } };
+      return { error: null };
+    }
+    return structuredClone({ repositories: partialRepos, starsPending: false, installRoots, catalogInstalls: [], catalogCopies: [], catalogUnknownIds: [], catalogWarnings: [] });
+  };
+  const partialRuUI = createRepositoryUI({
+    react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+    destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: (_t, e) => e?.error || e?.message }),
+    api: partialApi, headers: {}, getLocale: () => "ru",
+    countKey: (key, count) => `${key}.${ruPlural(Number(count))}`,
+    translateError: (_t, e) => e?.error || e?.message,
+  });
+  resetMount();
+  cursor = 0; ui = partialRuUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  flushEffects();
+  await new Promise(setImmediate);
+  flushEffects();
+  cursor = 0; ui = partialRuUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  const ruRefreshAllBtn = all().find(n => (n.type === "button" || n.type === Button) && n.props["aria-label"] === ruT("repo.checkUpdates"));
+  assert.ok(ruRefreshAllBtn, "必须存在检查更新按钮以触发多仓库刷新");
+  await ruRefreshAllBtn.props.onClick();
+  await new Promise(setImmediate);
+  cursor = 0; ui = partialRuUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  const ruPartialAlert = all().find(n => n.props.role === "alert" && String(n.props.className || "").includes("dssm-feedback"));
+  const ruPartialText = ruPartialAlert ? nodes(ruPartialAlert).flatMap(n => n.children.filter(c => typeof c === "string")).join("") : "";
+  assert.ok(ruPartialText.includes("example/fail-a, example/fail-b"), `ru 部分刷新失败必须用 ", " 连接失败仓库名，实际: ${ruPartialText}`);
+  assert.ok(!ruPartialText.includes("、"), `ru 部分刷新失败不得泄漏中文顿号，实际: ${ruPartialText}`);
+
+  const partialZhUI = createRepositoryUI({
+    react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+    destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: (_t, e) => e?.error || e?.message }),
+    api: partialApi, headers: {}, getLocale: () => "zh",
+    translateError: (_t, e) => e?.error || e?.message,
+  });
+  resetMount();
+  cursor = 0; ui = partialZhUI({ active: true, t: zhT, presetDestinations: [], onInstalled: async () => {} });
+  flushEffects();
+  await new Promise(setImmediate);
+  flushEffects();
+  cursor = 0; ui = partialZhUI({ active: true, t: zhT, presetDestinations: [], onInstalled: async () => {} });
+  const zhRefreshAllBtn = all().find(n => (n.type === "button" || n.type === Button) && n.props["aria-label"] === zhT("repo.checkUpdates"));
+  assert.ok(zhRefreshAllBtn, "zh 必须存在检查更新按钮");
+  await zhRefreshAllBtn.props.onClick();
+  await new Promise(setImmediate);
+  cursor = 0; ui = partialZhUI({ active: true, t: zhT, presetDestinations: [], onInstalled: async () => {} });
+  const zhPartialAlert = all().find(n => n.props.role === "alert" && String(n.props.className || "").includes("dssm-feedback"));
+  const zhPartialText = zhPartialAlert ? nodes(zhPartialAlert).flatMap(n => n.children.filter(c => typeof c === "string")).join("") : "";
+  assert.ok(zhPartialText.includes("example/fail-a、example/fail-b"), `zh 部分刷新失败保持中文顿号，实际: ${zhPartialText}`);
 }
 repos.splice(0, repos.length, ...prevReposSnapshot);
 installRoots = prevRootsSnapshot;

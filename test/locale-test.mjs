@@ -1,5 +1,5 @@
-// dsh-skills-manager 双语词典对齐测试（零第三方依赖）
-// 断言：zh/en 词典 key 集合完全一致；每个模板的 {xxx} 占位符集合完全一致。
+// dsh-skills-manager 多语言词典对齐测试（覆盖 zh/en/ru，零第三方依赖）
+// 断言：zh/en 词典 key 集合完全一致，ru 覆盖 en 全部键及 CLDR 复数类别；每个模板的 {xxx} 占位符集合完全一致。
 // 运行：node test/locale-test.mjs
 
 import { readFile } from "node:fs/promises";
@@ -1272,6 +1272,145 @@ try {
   eq(countKey("summary.total", 11), "summary.total.many", "ru_RU 11 selects many");
   eq(countKey("summary.total", 21), "summary.total.one", "ru_RU 21 selects one");
   eq(countKey("summary.total", 1.5), "summary.total.other", "ru_RU fraction selects other");
+
+  // P2-1 / P2-2 / P3-2 词典值断言
+  eq(DICT.zh["repo.brandTitle"], "{brand} 仓库", "zh repo.brandTitle matches");
+  eq(DICT.en["repo.brandTitle"], "{brand} repository", "en repo.brandTitle matches");
+  eq(DICT.ru["repo.brandTitle"], "Репозиторий {brand}", "ru repo.brandTitle matches");
+  eq(DICT.zh["repo.listSeparator"], "、", "zh repo.listSeparator matches");
+  eq(DICT.en["repo.listSeparator"], ", ", "en repo.listSeparator matches");
+  eq(DICT.ru["repo.listSeparator"], ", ", "ru repo.listSeparator matches");
+  eq(DICT.ru["summary.invalid.one"], "{count} требует внимания", "ru summary.invalid.one matches");
+  eq(DICT.ru["summary.invalid.few"], "{count} требуют внимания", "ru summary.invalid.few matches");
+  eq(DICT.ru["summary.invalid.many"], "{count} требует внимания", "ru summary.invalid.many matches");
+  eq(DICT.ru["summary.invalid.other"], "{count} требует внимания", "ru summary.invalid.other matches");
+
+  // P3-1 真实 bundle 装配与渲染回归：确保 src/client.ts 把 countKey 传入 createRepositoryUI，
+  // 从而在俄语发现页把 2 / 5 渲染为 "2 навыка" / "5 навыков"（删掉 countKey 透传必红）。
+  let wiringDef = null;
+  new Function("window", bundleSource)({ __ModuleLoader__: { load(def) { wiringDef = def; } } });
+  let wiringState = [];
+  let wiringOuterState = [];
+  let wiringInnerState = [];
+  let wiringMountedKey;
+  let wiringCursor = 0;
+  const wiringEffects = [];
+  const wiringDeps = [];
+  let wiringDepsOffset = 0;
+  const hookReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter((c) => c != null && typeof c !== "boolean") }),
+    useState(initial) { const i = wiringCursor++, s = wiringState; if (!(i in s)) s[i] = typeof initial === "function" ? initial() : initial; return [s[i], (v) => { s[i] = typeof v === "function" ? v(s[i]) : v; }]; },
+    useRef(value) { const i = wiringCursor++; return wiringState[i] || (wiringState[i] = { current: value }); },
+    useEffect(fn, deps) { const i = wiringCursor++ + wiringDepsOffset; const prev = wiringDeps[i]; if (!prev || !deps || deps.some((v, idx) => prev[idx] !== v)) { wiringDeps[i] = deps; wiringEffects.push(fn); } },
+    useLayoutEffect() { wiringCursor++; },
+    forwardRef(render) { return render; },
+    createContext() { return { Provider() {}, Consumer() {} }; },
+    useMemo(fn) { return fn(); },
+    useCallback(fn) { return fn; },
+    useContext() { return {}; },
+    useId() { return "id"; },
+    memo(c) { return c; },
+    Fragment: Symbol.for("react.fragment"),
+    version: "18.3.1",
+    Children: { map: (c, fn) => [].concat(c ?? []).filter((x) => x != null).map(fn), forEach() {}, count: () => 0, toArray: (c) => [].concat(c ?? []), only: (c) => c },
+    isValidElement: (v) => !!v && typeof v === "object",
+    cloneElement: (el) => el,
+    createRef: () => ({ current: null }),
+    Component: class { constructor(props) { this.props = props; } },
+    PureComponent: class { constructor(props) { this.props = props; } },
+  };
+  const wiringBundle = wiringDef.factory((id) => {
+    if (id === "react") return hookReact;
+    if (id === "react/jsx-runtime") return { jsx: hookReact.createElement, jsxs: hookReact.createElement, Fragment: hookReact.Fragment };
+    if (id.startsWith("react-dom")) return { createPortal: (node) => node };
+    if (id === "@deepseek-ai/dsh-client-ui-primitives") {
+      return {
+        Button: (props) => hookReact.createElement("button", props, props.children),
+        Input: (props) => hookReact.createElement("span", { className: props.className }, hookReact.createElement("input", props)),
+        Modal: (props) => props.open ? hookReact.createElement("div", { role: "dialog", title: props.title }, props.children, props.footer) : null,
+        Menu: (props) => hookReact.createElement("div", { "data-menu-open": props.open }, props.anchor),
+        Switch: (props) => hookReact.createElement("button", { role: "switch", "aria-checked": props.checked }),
+        SegmentedTabs: (props) => hookReact.createElement("div", { role: "tablist", className: props.className, items: props.items, onChange: props.onChange }),
+      };
+    }
+    throw new Error("unexpected require: " + id);
+  });
+  let wiringComponent = null;
+  wiringBundle.apply({
+    effect() {},
+    locale: {
+      register() { return () => {}; },
+      bind() { return (key, params = {}) => (wiringBundle.DICT.ru[key] || key).replace(/\{(\w+)\}/g, (_, n) => String(params[n] ?? "")); },
+      getLocale() { return { active: "ru", revision: 1, locales: [] }; },
+    },
+    slots: {
+      inject(name, fn) { if (name === "settings.section") fn(); },
+      register(opts, comp) { if (opts.name === "settings.section") wiringComponent = comp; return opts; },
+    },
+  });
+  const ruSectionT = (key, params = {}) => (wiringBundle.DICT.ru[key] || key).replace(/\{(\w+)\}/g, (_, n) => String(params[n] ?? ""));
+  const makeRepoSkills = (count) => Array.from({ length: count }, (_, i) => ({ path: `skills/s-${i}`, name: `s-${i}`, description: "d", status: "available", installedRoot: null, canUninstall: false }));
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.endsWith("/repositories")) {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          data: {
+            repositories: [
+              { id: "r-2", owner: "example", name: "two", url: "https://github.com/example/two", skills: makeRepoSkills(2) },
+              { id: "r-5", owner: "example", name: "five", url: "https://github.com/example/five", skills: makeRepoSkills(5) },
+            ],
+            starsPending: false,
+            installRoots: [{ key: "dsh", path: "/dsh/skills", label: "DSH", available: true }],
+            catalogInstalls: [],
+            catalogCopies: [],
+            catalogUnknownIds: [],
+            catalogWarnings: [],
+          },
+        }),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true, data: { roots: [], projects: [], trash: [], writeDestinations: [] } }) };
+  };
+  const collectNodes = (node, out = []) => {
+    if (node == null || typeof node !== "object") return out;
+    if (Array.isArray(node)) { node.forEach((n) => collectNodes(n, out)); return out; }
+    if (typeof node.type === "function") { collectNodes(node.type(node.props), out); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((c) => collectNodes(c, out));
+    return out;
+  };
+  let wiringTree;
+  const renderWiring = () => {
+    wiringState = wiringOuterState; wiringCursor = 0; wiringDepsOffset = 0;
+    const view = wiringComponent({ t: ruSectionT });
+    if (wiringMountedKey !== view.props.key) { wiringMountedKey = view.props.key; wiringInnerState = []; }
+    wiringState = wiringInnerState; wiringCursor = 0; wiringDepsOffset = 1000;
+    wiringTree = view.type(view.props);
+  };
+  try {
+    renderWiring();
+    wiringEffects.splice(0).forEach((fn) => fn());
+    await new Promise((r) => setImmediate(r));
+    renderWiring();
+    const tabsNode = collectNodes(wiringTree).find((n) => n.props?.className === "dssm-scope-tabs" && typeof n.props?.onChange === "function");
+    ok(Boolean(tabsNode), "wiring test finds dssm-scope-tabs");
+    tabsNode.props.onChange("repositories");
+    renderWiring();
+    wiringEffects.splice(0).forEach((fn) => fn());
+    await new Promise((r) => setImmediate(r));
+    renderWiring();
+    wiringEffects.splice(0).forEach((fn) => fn());
+    await new Promise((r) => setImmediate(r));
+    renderWiring();
+    const renderedCounts = collectNodes(wiringTree).filter((n) => n.props?.className === "dssm-count").map((n) => (n.children || []).join(""));
+    eq(JSON.stringify(renderedCounts), JSON.stringify(["2 навыка", "5 навыков"]), "real bundle wires countKey into createRepositoryUI for ru plurals");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 } finally {
   bundle.apply({ ...fakeCtx, effect() {} });
 }

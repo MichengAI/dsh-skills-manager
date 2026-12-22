@@ -139,9 +139,10 @@ try {
   const find = (predicate) => nodes().find(predicate);
   const rows = () => nodes().filter((node) => node.props.className === "dssm-name").map((node) => node.children[0]);
   const settle = async () => { render(); effects.splice(0).forEach((effect) => effect()); await tick(); await tick(); render(); };
+  const hasTabLabel = (label, name) => label === name || (Array.isArray(label) && label.some((part) => part === name || (part?.props?.className === "dssm-scope-tab-label" && part.children?.includes(name))));
   const tab = async (name) => {
     const tabs = find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items));
-    tabs.props.onChange(tabs.props.items.find((item) => item.label === name || (Array.isArray(item.label) && item.label.includes(name))).value);
+    tabs.props.onChange(tabs.props.items.find((item) => hasTabLabel(item.label, name)).value);
     await settle();
   };
   const sources = () => nodes().filter((node) => node.props.className === "dssm-source");
