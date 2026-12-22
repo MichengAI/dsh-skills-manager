@@ -459,6 +459,13 @@ ok(
   "matchSkillQuery hits root label",
 );
 ok(
+  matchSkillQuery(
+    { name: "manual-skill", invocationPolicyValid: true, modelInvocable: false, userInvocable: true },
+    "только вручную",
+  ),
+  "matchSkillQuery hits Russian manual-only label",
+);
+ok(
   !matchSkillQuery(sampleSkills[0], "photo"),
   "unrelated query does not match",
 );
@@ -1233,18 +1240,41 @@ bundle.apply({ ...fakeCtx, effect() {}, locale: { ...fakeCtx.locale, snapshot: {
 eq(bundle.formatTrashTime(britishT, britishDate), new Date(britishDate).toLocaleString("de-DE"), "宿主仅提供 snapshot 属性时正常解析有效区域");
 
 // ── ru：计数键随宿主语言切换 CLDR 类别 one/few/many/other ──
-bundle.apply({ ...fakeCtx, effect() {}, locale: { ...fakeCtx.locale, getLocale() { return { active: "ru", revision: 1, locales: [] }; } } });
-eq(countKey("summary.total", 1), "summary.total.one", "ru 1 selects one");
-eq(countKey("summary.total", 2), "summary.total.few", "ru 2 selects few");
-eq(countKey("summary.total", 4), "summary.total.few", "ru 4 selects few");
-eq(countKey("summary.total", 5), "summary.total.many", "ru 5 selects many");
-eq(countKey("summary.total", 11), "summary.total.many", "ru 11 selects many");
-eq(countKey("summary.total", 21), "summary.total.one", "ru 21 selects one");
-eq(countKey("summary.total", 0), "summary.total.many", "ru 0 selects many");
-eq(countKey("summary.total", 1.5), "summary.total.other", "ru fraction selects other");
-eq(countKey("upload.selected", 3), "upload.selected.few", "ru upload 3 selects few");
-eq(countKey("customSource.skillCount", 5), "customSource.skillCount.many", "ru custom source count 5 selects many");
-eq(countKey("summary.total", 2), "summary.total.few", "ru stays few after re-read");
+try {
+  bundle.apply({ ...fakeCtx, effect() {}, locale: { ...fakeCtx.locale, getLocale() { return { active: "ru", revision: 1, locales: [] }; } } });
+  eq(countKey("summary.total", 1), "summary.total.one", "ru 1 selects one");
+  eq(countKey("summary.total", 2), "summary.total.few", "ru 2 selects few");
+  eq(countKey("summary.total", 4), "summary.total.few", "ru 4 selects few");
+  eq(countKey("summary.total", 5), "summary.total.many", "ru 5 selects many");
+  eq(countKey("summary.total", 11), "summary.total.many", "ru 11 selects many");
+  eq(countKey("summary.total", 21), "summary.total.one", "ru 21 selects one");
+  eq(countKey("summary.total", 0), "summary.total.many", "ru 0 selects many");
+  eq(countKey("summary.total", 1.5), "summary.total.other", "ru fraction selects other");
+  eq(countKey("upload.selected", 3), "upload.selected.few", "ru upload 3 selects few");
+  eq(countKey("customSource.skillCount", 5), "customSource.skillCount.many", "ru custom source count 5 selects many");
+  eq(countKey("summary.total", 2), "summary.total.few", "ru stays few after re-read");
+  const expectedRuSkillCounts = [
+    [0, "0 навыков"],
+    [1, "1 навык"],
+    [2, "2 навыка"],
+    [4, "4 навыка"],
+    [5, "5 навыков"],
+    [11, "11 навыков"],
+    [21, "21 навык"],
+    [22, "22 навыка"],
+  ];
+  for (const [n, expected] of expectedRuSkillCounts) {
+    const text = DICT.ru[countKey("repo.skillCount", n)].replace("{count}", String(n));
+    eq(text, expected, `ru repo.skillCount formats ${n} as ${expected}`);
+  }
+  bundle.apply({ ...fakeCtx, effect() {}, locale: { ...fakeCtx.locale, getLocale() { return { active: "ru_RU", revision: 1, locales: [] }; } } });
+  eq(countKey("summary.total", 2), "summary.total.few", "ru_RU 2 selects few");
+  eq(countKey("summary.total", 11), "summary.total.many", "ru_RU 11 selects many");
+  eq(countKey("summary.total", 21), "summary.total.one", "ru_RU 21 selects one");
+  eq(countKey("summary.total", 1.5), "summary.total.other", "ru_RU fraction selects other");
+} finally {
+  bundle.apply({ ...fakeCtx, effect() {} });
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

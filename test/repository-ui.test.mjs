@@ -264,6 +264,8 @@ for (const locale of Object.values(repositoryLocales)) {
 }
 assert.match(repositoryLocales.en["repo.hint"], /DSH skills or Shared Agent/);
 assert.match(repositoryLocales.zh["repo.hint"], /DSH skills 或 Shared Agent/);
+assert.equal(repositoryLocales.ru["repo.hint"].includes("подписанных"), false, "俄语 repo.hint 不能把 subscribed 误译为 подписанных（已签名的）");
+assert.ok(repositoryLocales.ru["repo.hint"].includes("подписаны"), "俄语 repo.hint 与 repo.removeHint 的 подписка 语义保持一致");
 assert.match(repositoryLocales.en["repo.hint"], /project.*\.dsh\/skills/i, "仓库提示说明项目写入边界");
 assert.match(repositoryLocales.zh["repo.hint"], /项目.*\.dsh\/skills/, "中文仓库提示说明项目写入边界");
 assert.match(repositoryLocales.en["repo.installLocationsHint"], /User.*DSH skills or Shared Agent/);
@@ -1146,6 +1148,65 @@ await clickNode(find(n => n.type === "button" && n.props.className === "dssm-sou
 const deletedCopyLeads = nodes(all().find(n => n.props.className === "dssm-repo-copy")).filter(n => n.props.className === "dssm-location-lead").map(n => n.children.join(""));
 assert.equal(deletedCopyLeads.some(text => text.includes("root.preset-")), false, "缺失预设副本不暴露 root.preset-* 字面量键");
 assert.ok(deletedCopyLeads.some(text => text.includes("repo.scope.preset · deleted-mode")), "缺失预设副本回落成可读预设名");
+// 验证 repo.skillCount 在俄语下通过传入的 countKey 选择 CLDR 复数词形，未传时保持 one/other 回退。
+{
+  const ruPlural = (n) => {
+    if (!Number.isInteger(n)) return "other";
+    const abs = Math.abs(n);
+    const mod10 = abs % 10;
+    const mod100 = abs % 100;
+    if (mod10 === 1 && mod100 !== 11) return "one";
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "few";
+    return "many";
+  };
+  const ruT = (key, params = {}) => (repositoryLocales.ru[key] || key).replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? ""));
+  const makeSkills = (count) => Array.from({ length: count }, (_, i) => ({
+    path: `skills/s-${i}`, name: `s-${i}`, description: "d", status: "available", installedRoot: null, canUninstall: false,
+  }));
+  const cases = [
+    [0, "0 навыков"],
+    [1, "1 навык"],
+    [2, "2 навыка"],
+    [4, "4 навыка"],
+    [5, "5 навыков"],
+    [11, "11 навыков"],
+    [21, "21 навык"],
+    [22, "22 навыка"],
+  ];
+  repos.splice(0, repos.length, ...cases.map(([count]) => ({
+    id: `ru-${count}`, owner: "example", name: `skills-${count}`, skills: makeSkills(count),
+  })));
+  const ruUI = createRepositoryUI({
+    react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+    destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: (_t, e) => e?.error || e?.message }),
+    api, headers: {}, getLocale: () => "ru",
+    countKey: (key, count) => `${key}.${ruPlural(Number(count))}`,
+    translateError: (_t, e) => e?.error || e?.message,
+  });
+  resetMount();
+  cursor = 0; ui = ruUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  flushEffects();
+  await new Promise(setImmediate);
+  flushEffects();
+  cursor = 0; ui = ruUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  const counts = all().filter(n => n.props.className === "dssm-count").map(n => n.children.join(""));
+  assert.deepEqual(counts, cases.map(([, label]) => label), "repo.skillCount 必须接入 countKey 以正确渲染俄语 CLDR 复数");
+  // 未传 countKey 时保留 1 -> one、其余 -> other 的既有回退。
+  const fallbackUI = createRepositoryUI({
+    react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+    destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: (_t, e) => e?.error || e?.message }),
+    api, headers: {}, getLocale: () => "ru",
+    translateError: (_t, e) => e?.error || e?.message,
+  });
+  resetMount();
+  cursor = 0; ui = fallbackUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  flushEffects();
+  await new Promise(setImmediate);
+  flushEffects();
+  cursor = 0; ui = fallbackUI({ active: true, t: ruT, presetDestinations: [], onInstalled: async () => {} });
+  const fallbackCounts = all().filter(n => n.props.className === "dssm-count").map(n => n.children.join(""));
+  assert.deepEqual(fallbackCounts, cases.map(([count]) => count === 1 ? `${count} навык` : `${count} навыков`), "未传 countKey 时保持 one/other 回退");
+}
 repos.splice(0, repos.length, ...prevReposSnapshot);
 installRoots = prevRootsSnapshot;
 unmount();

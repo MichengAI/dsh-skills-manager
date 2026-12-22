@@ -17,7 +17,7 @@ type BulkItem = { key: string; repo: RepoView; skill: RepoSkill; copy?: RepoCopy
 type BulkPolicy = { localModified: 'skip' | 'overwrite' };
 type BulkResult = { key: string; label: string; detail: string; status: BatchStatus; error?: unknown; reason?: string };
 type BulkState = { op: BatchOp; phase: 'preflight' | 'running' | 'done'; items: BulkItem[]; results: BulkResult[]; policy: BulkPolicy };
-interface Dependencies {react: typeof React; Modal: React.ComponentType<ModalProps>; Input: React.ComponentType<any> & { TextArea: React.ComponentType<any> }; Button: React.ComponentType<any>; Checkbox: React.ComponentType<{ checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean; className?: string }>; SourceSelect: React.ComponentType<SourceSelectProps>; destination: DestinationKit; api: ApiCall; headers: Record<string, string>; translateError: (t: Translate, error: unknown) => string; getLocale?: () => string | undefined; IconLoading?: React.ComponentType<any>; IconRefresh?: React.ComponentType<any>;}
+interface Dependencies {react: typeof React; Modal: React.ComponentType<ModalProps>; Input: React.ComponentType<any> & { TextArea: React.ComponentType<any> }; Button: React.ComponentType<any>; Checkbox: React.ComponentType<{ checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean; className?: string }>; SourceSelect: React.ComponentType<SourceSelectProps>; destination: DestinationKit; api: ApiCall; headers: Record<string, string>; translateError: (t: Translate, error: unknown) => string; getLocale?: () => string | undefined; countKey?: (key: string, count: number) => string; IconLoading?: React.ComponentType<any>; IconRefresh?: React.ComponentType<any>;}
 import type { CodedError } from "./types.js";
 // 这里必须带 .ts 后缀：用例直接用 Node 加载 src/*.ts（类型剥离），
 // Node 的解析器不做 .js→.ts 映射，所以 tsconfig 打开了 allowImportingTsExtensions。
@@ -168,7 +168,7 @@ export const repositoryLocales = {
     "repo.catalog.downloads": "скачивания",
     "repo.catalog.installs": "установки",
     "repo.catalog.stars": "звёзды",
-    "repo.hint": "Находите навыки в подписанных Git-репозиториях и каталогах сообщества и устанавливайте их в DSH skills пользователя, в Shared Agent или в .dsh/skills зарегистрированного проекта.",
+    "repo.hint": "Находите навыки в Git-репозиториях, на которые вы подписаны, и в каталогах сообщества и устанавливайте их в DSH skills пользователя, в Shared Agent или в .dsh/skills зарегистрированного проекта.",
     "repo.footer": "Обновление проверяет репозитории и обновления навыков, не заменяя локальные файлы. Старые резервные копии не удаляются автоматически и занимают дополнительное место на диске.",
     "repo.search": "Поиск навыков в репозиториях",
     "repo.all": "Все репозитории",
@@ -437,7 +437,7 @@ export function repositoryVersionParts(repo: { ref?: string | null; defaultBranc
 }
 
 
-export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination, api, headers, translateError, getLocale, IconLoading, IconRefresh }: Dependencies) {
+export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination, api, headers, translateError, getLocale, countKey, IconLoading, IconRefresh }: Dependencies) {
   const h = react.createElement;
   const LoadingIconComponent = IconLoading || function FallbackLoadingIcon(props: { size?: number; className?: string }) {
     const size = props?.size || 14;
@@ -1689,7 +1689,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
           h("div", { className: "dssm-source-head dssm-repo-source-head", onClick: () => setExpanded({ ...expanded, [repo.id]: !open }) },
             h("button", { type: "button", className: "dssm-source-toggle", "aria-label": repo.owner + "/" + repo.name, "aria-expanded": open, onClick: (e?: React.MouseEvent) => { e?.stopPropagation(); setExpanded({ ...expanded, [repo.id]: !open }); } }, foldChevron(open), renderRepoBrandIcon(repo)),
             renderRepoTitle(repo),
-            h("span", { className: "dssm-count" }, t(skills.length === 1 ? "repo.skillCount.one" : "repo.skillCount.other", { count: skills.length })),
+            h("span", { className: "dssm-count" }, t(countKey ? countKey("repo.skillCount", skills.length) : (skills.length === 1 ? "repo.skillCount.one" : "repo.skillCount.other"), { count: skills.length })),
             h("span", { className: "dssm-source-path", title: versionTitle, onClick: (e?: React.MouseEvent) => e?.stopPropagation() },
               h("span", { className: "dssm-repo-meta" },
                 h("span", { className: "dssm-repo-version" }, versionNodes),
