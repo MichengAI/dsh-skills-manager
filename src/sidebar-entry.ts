@@ -31,6 +31,16 @@ export const sidebarLocales = {
     "sidebar.entry.desc": "Show Skills below Plugins in the sidebar. The Settings entry stays either way.",
     "sidebar.entry.toggle": "Toggle sidebar entry",
   },
+  ru: {
+    "entry.location.title": "Размещение точки входа",
+    "entry.location.desc": "Выберите, где показывать точку входа (хотя бы одна остаётся, чтобы не потерять доступ).",
+    "entry.location.both": "Везде",
+    "entry.location.sidebar": "Только в боковой панели",
+    "entry.location.settings": "Только в настройках",
+    "sidebar.entry.title": "Точка входа в боковой панели",
+    "sidebar.entry.desc": "Показывать «Навыки» ниже раздела «Плагины» в боковой панели. Пункт в настройках остаётся в любом случае.",
+    "sidebar.entry.toggle": "Переключить точку входа в боковой панели",
+  }
 };
 
 export const SIDEBAR_ENTRY_STYLE_ID = "dssm-sidebar-entry-style";

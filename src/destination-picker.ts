@@ -57,6 +57,26 @@ export const destinationLocales = {
     "dest.presetNote": "Installed into this preset's dedicated directory and available only in this preset.",
     "dest.createdInWorkspace": "Created in the selected workspace. It appears in sessions of that workspace.",
   },
+  ru: {
+    "dest.scope": "Область",
+    "dest.scope.user": "Каталог пользователя",
+    "dest.scope.workspace": "Конкретное рабочее пространство",
+    "dest.scope.preset": "Пресет агента",
+    "dest.workspace": "Рабочее пространство",
+    "dest.workspace.placeholder": "Выберите рабочее пространство",
+    "dest.workspace.unavailable": "{name} (каталог недоступен)",
+    "dest.preset": "Пресет агента",
+    "dest.preset.placeholder": "Выберите пресет",
+    "dest.pickFirst": "Сначала выберите зарегистрированное рабочее пространство. Каталог не создаётся до подтверждения.",
+    "dest.empty": "Пока нет зарегистрированных рабочих пространств. Добавьте одно в боковой панели и вернитесь сюда.",
+    "dest.location": "Расположение",
+    "dest.location.dsh": "Навыки DSH",
+    "dest.location.agents": "Shared Agent",
+    "dest.location.agentsOff": "Рабочие пространства поддерживают только навыки DSH.",
+    "dest.projectNote": "Будет записано в проект и может быть закоммичено в его репозиторий.",
+    "dest.presetNote": "Устанавливается в выделенный каталог пресета и доступен только в этом пресете.",
+    "dest.createdInWorkspace": "Навык создан в выбранном рабочем пространстве. Он появится в сеансах этого рабочего пространства.",
+  }
 };
 
 /**
