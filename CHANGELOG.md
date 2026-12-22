@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.20] - 2026-12-22
+
+### Russian UI Localization
+
+- **Full Russian interface support**: when DeepSeek Harness is set to Russian, the sidebar entry («Навыки»), settings panel, repository discovery view, destination picker, dialogs, warnings, and error messages now display in Russian instead of falling back to English (#120, thanks @nuoiosa).
+- **Natural Russian pluralization and search**: skill counts and summaries follow Russian singular/plural forms across the main panel, upload selector, custom sources, and repository cards; searching for «Только вручную» now matches manual-only skills.
+- **Consistent Russian phrasing and narrow-window tab layout**: repository icon tooltips and multi-repository refresh failure lists now display cleanly in Russian without stray Chinese text or punctuation, and long Russian tab labels truncate gracefully with ellipsis and hover tooltips on narrow panes instead of overlapping neighboring tabs.
+
 ## [1.5.19] - 2026-12-19
 
 ### Shared Agent Nested Skill Deletion and In-Dialog Error Feedback
