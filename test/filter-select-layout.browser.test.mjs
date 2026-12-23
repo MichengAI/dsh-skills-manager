@@ -313,7 +313,7 @@ test("真实构建产物：长路径工作区与来源筛选下拉及弹窗表�
   const longSourceName = "very-long-organization-custom-skill-source-directory-name-example";
   const workspaces = [
     { name: "front-end", path: longWorkspacePath, projectRoot: longWorkspacePath, registeredPaths: [longWorkspacePath], available: true, skillCount: 1 },
-    { name: "front-end", path: "/Users/developer/other/front-end", projectRoot: "/Users/developer/other/front-end", registeredPaths: ["/Users/developer/other/front-end"], available: true, skillCount: 0 },
+    { name: "front-end", path: "/Users/developer/other/front-end", projectRoot: "/Users/developer/other/front-end", registeredPaths: ["/Users/developer/other/front-end"], available: true, skillCount: 1 },
     { name: "alpha", path: "/Users/developer/alpha", projectRoot: "/Users/developer/alpha", registeredPaths: ["/Users/developer/alpha"], available: true, skillCount: 1 },
   ];
   const globalData = {

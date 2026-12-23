@@ -5259,6 +5259,8 @@ export interface WorkspaceRow {
   available: boolean;
   errorCode?: string;
   skillCount: number;
+  /** 是否登记了工作区级自定义来源（即使当前 0 技能也需保留管理入口）。 */
+  hasCustomSources?: boolean;
 }
 
 /**
@@ -5270,12 +5272,14 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
     ? registered.filter((item): item is string => typeof item === "string" && isAbsolute(item))
     : [];
   const rows = new Map<string, WorkspaceRow & { roots: SkillRoot[] }>();
+  // 直接依据配置判断自定义来源登记状态，避免路径因配置漂移被安全过滤后丢失管理入口。
+  const configuredCustomSources = loadRootPathConfig().projectCustomSources;
   for (const path of paths) {
     const found = await nearestProjectRoot(path);
     if (!found || !found.root) {
       const key = `missing:${pathIdentity(path)}`;
       if (!rows.has(key))
-        rows.set(key, { name: basename(path) || path, path, registeredPaths: [path], available: false, errorCode: found?.code, skillCount: 0, roots: [] });
+        rows.set(key, { name: basename(path) || path, path, registeredPaths: [path], available: false, errorCode: found?.code, skillCount: 0, hasCustomSources: false, roots: [] });
       continue;
     }
     const key = pathIdentity(found.root);
@@ -5284,6 +5288,7 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
       if (!existing.registeredPaths.some((item) => sameWorkspace(item, path))) existing.registeredPaths.push(path);
       continue;
     }
+    const roots = await projectRoots([found.cwd]);
     rows.set(key, {
       name: basename(found.root) || found.root,
       path: found.root,
@@ -5291,7 +5296,8 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
       registeredPaths: [path],
       available: true,
       skillCount: 0,
-      roots: await projectRoots([found.cwd]),
+      hasCustomSources: configuredCustomSources.some((item) => pathIdentity(item.projectRoot) === key),
+      roots,
     });
   }
   for (const row of rows.values()) {

@@ -103,7 +103,9 @@ try {
   const rowA = listed.find((r) => r.projectRoot === wsA);
   const rowB = listed.find((r) => r.projectRoot === wsB);
   assert.equal(rowA.skillCount, 4, "alpha 折叠计数应包含 .my-agent(2) + .claude(1) + external(1)");
+  assert.equal(rowA.hasCustomSources, true, "alpha 包含工作区自定义来源");
   assert.equal(rowB.skillCount, 0, "beta 不受 alpha 自定义来源影响");
+  assert.equal(rowB.hasCustomSources, false, "beta 未登记自定义来源");
 
   const wsSnapshot = await core.workspaceSkills(wsA, [wsA, wsB]);
   const wsView = wsSnapshot.roots.find((r) => r.key === addedRel.added[0].id);
@@ -372,6 +374,44 @@ try {
       0,
       "清理后孤儿列表应清空",
     );
+
+    // 14. 失效目录与配置漂移重叠（被 projectSourceSafe 拦截）的工作区自定义来源仍保留 hasCustomSources: true。
+    const missingDir = join(wsB, ".missing-custom", "skills");
+    await mkdir(missingDir, { recursive: true });
+    const addedMissing = await core.addCustomSources(
+      [{ path: ".missing-custom/skills", label: "Missing" }],
+      { projectRoot: wsB },
+    );
+    assert.equal(addedMissing.ok, true);
+    const missingSourceId = addedMissing.added[0].id;
+    await rm(missingDir, { recursive: true, force: true });
+    const missingListed = await core.listWorkspaces([wsB]);
+    const missingRowB = missingListed.find((r) => r.projectRoot === wsB);
+    assert.equal(missingRowB?.available, true);
+    assert.equal(missingRowB?.skillCount, 0);
+    assert.equal(missingRowB?.hasCustomSources, true, "自定义来源目录不存在时仍保留 hasCustomSources=true");
+
+    const userDshRoot = join(process.env.DSH_HOME, "skills");
+    const wsBPrefix = missingSourceId.slice(0, missingSourceId.lastIndexOf(":") + 1);
+    await writeFile(
+      core.rootPathConfigPath(),
+      JSON.stringify({
+        version: 1,
+        paths: {},
+        customSources: [],
+        projectCustomSources: [
+          { id: `${wsBPrefix}overlap`, projectRoot: wsB, path: userDshRoot, label: "Overlap" },
+        ],
+      }, null, 2),
+      "utf8",
+    );
+    core.reloadRootPathOverrides();
+    const filteredRootsB = await core.projectRoots([wsB]);
+    assert.equal(filteredRootsB.some((r) => r.custom === true), false, "重叠路径应被 projectSourceSafe 过滤");
+    const overlapListed = await core.listWorkspaces([wsB]);
+    const overlapRowB = overlapListed.find((r) => r.projectRoot === wsB);
+    assert.equal(overlapRowB?.hasCustomSources, true, "即使来源被安全过滤拦截，仍按配置保留 hasCustomSources=true");
+    await clearConfig();
   } finally {
     await new Promise((resolveClose) => server.close(resolveClose));
   }

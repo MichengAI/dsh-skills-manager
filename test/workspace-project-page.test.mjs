@@ -36,10 +36,17 @@ const react = {
 };
 
 const skill = (name) => ({ name, description: "DESC_" + name, enabled: true, loadable: true });
-const globalData = { projects: [], trash: [], roots: [{ key: "dsh", mutable: true, path: "C:/u/.dsh/skills", skills: [skill("global-one")] }] };
+const globalData = {
+  writeDestinations: [{ key: "dsh", path: "C:/u/.dsh/skills", label: "DSH", available: true }],
+  projects: [],
+  trash: [],
+  roots: [{ key: "dsh", mutable: true, path: "C:/u/.dsh/skills", skills: [skill("global-one")] }],
+};
 const workspaces = [
   { name: "alpha", path: "D:/work/alpha", projectRoot: "D:/work/alpha", registeredPaths: ["D:/work/alpha/packages/web", "D:/work/alpha"], available: true, skillCount: 2 },
-  { name: "beta", path: "D:/work/beta", projectRoot: "D:/work/beta", registeredPaths: ["D:/work/beta"], available: true, skillCount: 0 },
+  { name: "beta", path: "D:/work/beta", projectRoot: "D:/work/beta", registeredPaths: ["D:/work/beta"], available: true, skillCount: 1 },
+  { name: "custom-empty", path: "D:/work/custom-empty", projectRoot: "D:/work/custom-empty", registeredPaths: ["D:/work/custom-empty"], available: true, skillCount: 0, hasCustomSources: true },
+  { name: "empty", path: "D:/work/empty", projectRoot: "D:/work/empty", registeredPaths: ["D:/work/empty"], available: true, skillCount: 0 },
   { name: "ghost", path: "D:/work/ghost", registeredPaths: ["D:/work/ghost"], available: false, skillCount: 0 },
 ];
 const details = {
@@ -49,6 +56,12 @@ const details = {
   ] },
   "D:/work/beta": { project: { root: "D:/work/beta", name: "beta" }, warnings: [], roots: [
     { key: "project-dsh:b", scope: "project", kind: "project-dsh", localeKey: "projectDsh", label: "Project DSH", mutable: true, path: "D:/work/beta/.dsh/skills", projectRoot: "D:/work/beta", skills: [] },
+  ] },
+  "D:/work/custom-empty": { project: { root: "D:/work/custom-empty", name: "custom-empty" }, warnings: [], roots: [
+    { key: "project-custom:c:agent", scope: "project", kind: "project-custom", custom: true, exists: false, mutable: false, native: false, toggleable: true, enabled: true, label: "Empty Custom", path: "D:/work/custom-empty/.agent/skills", projectRoot: "D:/work/custom-empty", skills: [] },
+  ] },
+  "D:/work/empty": { project: { root: "D:/work/empty", name: "empty" }, warnings: [], roots: [
+    { key: "project-dsh:e", scope: "project", kind: "project-dsh", localeKey: "projectDsh", label: "Project DSH", mutable: true, path: "D:/work/empty/.dsh/skills", projectRoot: "D:/work/empty", skills: [] },
   ] },
 };
 const calls = [];
@@ -68,7 +81,7 @@ globalThis.fetch = async (url, options = {}) => {
   else if (path === "/workspace-skills") {
     if (holdDetails) return new Promise(resolve => detailResponses.push({ workspace: body.workspace, resolve }));
     if (body.workspace === "D:/work/ghost") return { ok: false, status: 400, json: async () => ({ ok: false, code: "error.workspace.unavailable", error: "工作区目录不可用", params: { path: body.workspace } }) };
-    if (!["D:/work/alpha/packages/web", "D:/work/alpha", "D:/work/beta"].includes(body.workspace)) return { ok: false, status: 400, json: async () => ({ ok: false, code: "error.workspace.unregistered", error: "请选择已登记的工作区" }) };
+    if (!["D:/work/alpha/packages/web", "D:/work/alpha", "D:/work/beta", "D:/work/custom-empty", "D:/work/empty"].includes(body.workspace)) return { ok: false, status: 400, json: async () => ({ ok: false, code: "error.workspace.unregistered", error: "请选择已登记的工作区" }) };
     data = details[body.workspace === "D:/work/alpha/packages/web" ? "D:/work/alpha" : body.workspace];
   } else data = { name: "ok" };
   return { ok: true, json: async () => ({ ok: true, data }) };
@@ -237,8 +250,9 @@ try {
   assert.equal(currentSession, undefined);
   assert.ok(picker(), "顶部有工作区下拉");
   assert.equal(workspaceGroups().length, 0, "不再有外层工作区折叠");
-  assert.deepEqual(picker().props.options.map(o => o.value), ["D:/work/alpha/packages/web", "D:/work/beta"], "下拉列表只显示可用工作区，隐藏已删除或不可用工作区");
+  assert.deepEqual(picker().props.options.map(o => o.value), ["D:/work/alpha/packages/web", "D:/work/beta", "D:/work/custom-empty"], "下拉列表隐藏不可用工作区与纯空工作区，保留含自定义来源的空工作区");
   assert.equal(picker().props.options.some(o => o.value === "D:/work/ghost"), false, "不可用工作区不显示在项目技能下拉列表中");
+  assert.equal(picker().props.options.some(o => o.value === "D:/work/empty"), false, "无技能且无自定义来源的工作区不显示在项目技能下拉列表中");
   assert.deepEqual(rows(), ["alpha-one", "alpha-two"]);
   const scans = calls.filter(c => c.url.endsWith("/workspace-skills"));
   assert.equal(scans.length, 1);
@@ -261,14 +275,18 @@ try {
   }
   await choose("D:/work/ghost");
   await choose("D:/unregistered");
-  assert.deepEqual(rows(), ["alpha-one", "alpha-two"], "合成事件也不能选择不可用或未登记项");
+  await choose("D:/work/empty");
+  assert.deepEqual(rows(), ["alpha-one", "alpha-two"], "合成事件也不能选择不可用、未登记或已隐藏的纯空项");
   assert.equal(calls.filter(c => c.url.endsWith("/workspace-skills")).length, 1);
+  await choose("D:/work/custom-empty");
+  assert.deepEqual(rows(), [], "切换含自定义来源的空工作区不泄漏 alpha 技能");
+  assert.ok(find(node => node.props["data-source-key"] === "project-custom:c:agent"), "保留含自定义来源的空工作区以便管理来源");
   await choose("D:/work/beta");
-  assert.deepEqual(rows(), [], "切换空工作区不泄漏 alpha 技能");
+  assert.deepEqual(rows(), [], "切换 beta 工作区不泄漏 alpha 技能");
   assert.ok(find(node => node.children.includes(t("workspace.noSkills"))));
   await choose("D:/work/alpha/packages/web");
   assert.deepEqual(rows(), ["alpha-one", "alpha-two"]);
-  assert.equal(calls.filter(c => c.url.endsWith("/workspace-skills")).length, 2, "切回已缓存工作区不重复扫描");
+  assert.equal(calls.filter(c => c.url.endsWith("/workspace-skills")).length, 3, "切回已缓存工作区不重复扫描");
 
   // 刷新只重读所选项目，不清缓存后永远停在 loading。
   const beforeRefresh = calls.filter(c => c.url.endsWith("/workspace-skills")).length;
@@ -455,7 +473,7 @@ try {
   workspaces.push({ name: "alpha", path: "D:/work/other", registeredPaths: ["D:/work/other"], available: false, skillCount: 0 });
   await refreshProjects();
   assert.equal(picker().props.options.find(option => option.value === "D:/work/alpha/packages/web").label, "alpha", "不可用同名项不触发可见项路径消歧");
-  workspaces.push({ name: "alpha", path: "D:/work/alpha-copy", registeredPaths: ["D:/work/alpha-copy"], available: true, skillCount: 0 });
+  workspaces.push({ name: "alpha", path: "D:/work/alpha-copy", registeredPaths: ["D:/work/alpha-copy"], available: true, skillCount: 1 });
   await refreshProjects();
   assert.ok(picker().props.options.filter(option => option.label.startsWith("alpha")).every(option => option.label.includes(option.value)), "多个可用重名选项附登记路径");
   workspaces.pop();
@@ -465,7 +483,15 @@ try {
   assert.equal(picker().props.value, "D:/work/beta");
   assert.equal(calls.filter(call => call.url.endsWith("/workspace-skills")).length, beforeInvalid + 1, "只读回落后的可用项");
   assert.deepEqual(calls.filter(call => call.url.endsWith("/workspace-skills")).at(-1).body, { workspace: "D:/work/beta" });
-  workspaces.splice(0, workspaces.length, originalWorkspaces[2]);
+  workspaces.splice(0, workspaces.length, originalWorkspaces.find(row => row.path === "D:/work/empty"));
+  const beforeAllEmpty = calls.filter(call => call.url.endsWith("/workspace-skills")).length;
+  await refreshProjects();
+  assert.deepEqual(picker().props.options, [], "全部工作区纯空时下拉列表为空");
+  assert.equal(picker().props.disabled, true, "全部工作区纯空时禁用下拉");
+  assert.equal(picker().props.value, "");
+  assert.ok(find(node => node.children.includes(t("project.noSkills"))), "全部工作区纯空时显示 project.noSkills 空状态提示");
+  assert.equal(calls.filter(call => call.url.endsWith("/workspace-skills")).length, beforeAllEmpty);
+  workspaces.splice(0, workspaces.length, originalWorkspaces.find(row => !row.available));
   const beforeNoUsable = calls.filter(call => call.url.endsWith("/workspace-skills")).length;
   await refreshProjects();
   assert.deepEqual(picker().props.options, [], "全部工作区不可用时下拉列表为空");
@@ -494,6 +520,190 @@ try {
   assert.deepEqual(rows(), []);
   holdLists = false;
   await refreshProjects();
+
+  // 8c. 空工作区自动隐藏与动态刷新：删除当前项目最后一个技能不立刻跳走，切走或刷新后收起；创建/导入/回收站恢复后自动出现。
+  {
+    // 新建弹窗里的目标选择器仍列出纯空工作区，不受项目页浏览筛选影响。
+    const addMenu = find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add"));
+    assert.ok(addMenu, "应找到添加操作按钮");
+    addMenu.props.onClick("create");
+    await settle();
+    const createDialog = find(node => node.props?.role === "dialog");
+    const destScope = nodes(createDialog).find(node => node.props?.label === t("dest.scope"));
+    assert.ok(destScope, "打开新建弹窗后显示目标范围选择");
+    destScope.props.onChange("workspace");
+    render();
+    const destWs = nodes(find(node => node.props?.role === "dialog")).find(node => node.props?.label === t("dest.workspace"));
+    assert.ok(destWs.props.options.some(o => o.value === "D:/work/empty"), "新建弹窗仍须列出纯空工作区");
+    const cancelBtn = nodes().filter(node => node.children.includes(t("btn.cancel")) && node.props.onClick).at(-1);
+    cancelBtn.props.onClick();
+    await settle();
+
+    // 删除正在查看的 alpha 的最后一个技能：刷新 /workspaces 计数后暂留 alpha，不立刻跳走。
+    const savedAlpha = { ...workspaces[0] };
+    const savedAlphaRoots = details["D:/work/alpha"].roots.map(r => ({ ...r, skills: r.skills.slice() }));
+    const listBeforeDelete = calls.filter(c => c.url.endsWith("/workspaces")).length;
+    workspaces[0] = { ...workspaces[0], skillCount: 0 };
+    details["D:/work/alpha"].roots = [{ ...details["D:/work/alpha"].roots[0], skills: [] }];
+    const moreAction = find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.more"));
+    assert.ok(moreAction, "技能行应提供更多操作菜单");
+    moreAction.props.onClick("trash");
+    render();
+    const confirmTrashBtn = nodes().filter(node => node.children.includes(t("btn.trash")) && node.props.onClick).at(-1);
+    assert.ok(confirmTrashBtn, "应打开移入回收站确认弹窗");
+    confirmTrashBtn.props.onClick();
+    await settle();
+    assert.ok(calls.filter(c => c.url.endsWith("/workspaces")).length > listBeforeDelete, "移入回收站后刷新 /workspaces 计数");
+    assert.equal(picker().props.value, "D:/work/alpha/packages/web", "当前工作区删光技能后不立刻跳转");
+    assert.ok(picker().props.options.some(o => o.value === "D:/work/alpha/packages/web"), "暂留的当前工作区仍在下拉中");
+    assert.ok(find(node => node.children.includes(t("workspace.noSkills"))), "暂留的当前工作区展示无技能提示");
+
+    // 切走后，刚才删空的 alpha 立刻从下拉收起。
+    await choose("D:/work/beta");
+    assert.equal(picker().props.options.some(o => o.value === "D:/work/alpha/packages/web"), false, "切走后已删空的 alpha 自动从下拉收起");
+
+    // 回收站恢复 alpha 的技能后自动刷新 /workspaces，alpha 重新出现在下拉中。
+    const listBeforeRestore = calls.filter(c => c.url.endsWith("/workspaces")).length;
+    globalData.trash = [{ id: "trash-alpha", name: "alpha-one", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "project", projectName: "alpha", projectRoot: "D:/work/alpha" } }];
+    workspaces[0] = savedAlpha;
+    details["D:/work/alpha"].roots = savedAlphaRoots;
+    await tab("回收站");
+    const restoreBtn = nodes().find(node => node.props["aria-label"] === t("btn.restore"));
+    assert.ok(restoreBtn, "回收站应有恢复按钮");
+    restoreBtn.props.onClick();
+    await settle();
+    assert.ok(calls.filter(c => c.url.endsWith("/workspaces")).length > listBeforeRestore, "回收站恢复后自动刷新 /workspaces");
+    globalData.trash = [];
+    await tab("项目技能");
+    assert.ok(picker().props.options.some(o => o.value === "D:/work/alpha/packages/web"), "恢复后 alpha 重新出现在项目技能下拉中");
+    await choose("D:/work/alpha/packages/web");
+
+    // 再次删空 alpha 以验证：暂留时打开再取消新建/导入弹窗不会跳走；点击刷新按钮会收起暂留项。
+    workspaces[0] = { ...workspaces[0], skillCount: 0 };
+    details["D:/work/alpha"].roots = [{ ...details["D:/work/alpha"].roots[0], skills: [] }];
+    // 先恢复一次详情以便打开更多菜单
+    workspaces[0] = savedAlpha;
+    details["D:/work/alpha"].roots = savedAlphaRoots;
+    await refreshProjects();
+    workspaces[0] = { ...workspaces[0], skillCount: 0 };
+    details["D:/work/alpha"].roots = [{ ...details["D:/work/alpha"].roots[0], skills: [] }];
+    find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.more")).props.onClick("trash");
+    render();
+    nodes().filter(node => node.children.includes(t("btn.trash")) && node.props.onClick).at(-1).props.onClick();
+    await settle();
+    assert.equal(picker().props.value, "D:/work/alpha/packages/web", "二次删空后暂留 alpha");
+
+    for (const action of ["create", "import"]) {
+      find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add")).props.onClick(action);
+      await settle();
+      const cancelModalBtn = nodes(find(node => node.props?.role === "dialog")).filter(node => node.children.includes(t("btn.cancel")) && node.props.onClick).at(-1);
+      assert.ok(cancelModalBtn, `打开 ${action} 弹窗后应有取消按钮`);
+      cancelModalBtn.props.onClick();
+      await settle();
+      assert.equal(picker().props.value, "D:/work/alpha/packages/web", `暂留时打开并取消 ${action} 弹窗不得跳走`);
+      assert.ok(picker().props.options.some(o => o.value === "D:/work/alpha/packages/web"), `暂留时打开并取消 ${action} 弹窗后仍保留当前选项`);
+    }
+
+    await refreshProjects();
+    assert.equal(picker().props.options.some(o => o.value === "D:/work/alpha/packages/web"), false, "点刷新按钮后已删空的暂留工作区收起");
+    assert.equal(picker().props.value, "D:/work/beta", "刷新收起后自动回落到下一个可用工作区");
+
+    // 恢复 alpha 并通过新建/导入弹窗向纯空工作区 empty 写入技能，断言 /create 与 /upload 刷新 /workspaces 且无多余 /workspace-skills 请求。
+    workspaces[0] = savedAlpha;
+    details["D:/work/alpha"].roots = savedAlphaRoots;
+    const emptyIdx = workspaces.findIndex(w => w.path === "D:/work/empty");
+    const savedEmpty = { ...workspaces[emptyIdx] };
+    const savedEmptyRoots = details["D:/work/empty"].roots.map(r => ({ ...r, skills: r.skills.slice() }));
+
+    workspaces[emptyIdx] = { ...savedEmpty, skillCount: 1 };
+    details["D:/work/empty"].roots = [{ ...savedEmptyRoots[0], skills: [skill("empty-created")] }];
+    find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add")).props.onClick("create");
+    await settle();
+    let activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.label === t("dest.scope")).props.onChange("workspace");
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.label === t("dest.workspace")).props.onChange("D:/work/empty");
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.placeholder === t("create.name.placeholder")).props.onChange({ target: { value: "empty-created" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.placeholder === t("create.description.placeholder")).props.onChange({ target: { value: "Created in empty ws" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.placeholder === t("create.body.placeholder")).props.onChange({ target: { value: "Body content" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    const createNowBtn = nodes(activeDialog).filter(node => node.children.includes(t("btn.create.now")) && node.props.onClick).at(-1);
+    assert.ok(createNowBtn && !createNowBtn.props.disabled, "新建弹窗填妥后确认按钮可点击");
+    const listBeforeCreate = calls.filter(c => c.url.endsWith("/workspaces")).length;
+    const emptyDetailBeforeCreate = calls.filter(c => c.url.endsWith("/workspace-skills") && c.body?.workspace === "D:/work/empty").length;
+    createNowBtn.props.onClick();
+    await settle();
+    const createReq = calls.filter(c => c.url.endsWith("/create")).at(-1);
+    assert.equal(createReq?.body?.workspace, "D:/work/empty", "新建请求应携带目标工作区");
+    assert.equal(calls.filter(c => c.url.endsWith("/workspaces")).length, listBeforeCreate + 1, "向工作区创建技能后刷新 /workspaces");
+    assert.equal(calls.filter(c => c.url.endsWith("/workspace-skills") && c.body?.workspace === "D:/work/empty").length, emptyDetailBeforeCreate + 1, "创建后只读取一次目标工作区详情");
+    assert.ok(picker().props.options.some(o => o.value === "D:/work/empty"), "新建首个技能后 empty 自动出现在项目下拉中");
+
+    // 导入 SKILL.md 到工作区也必须刷新 /workspaces。
+    find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add")).props.onClick("import");
+    await settle();
+    activeDialog = find(node => node.props?.role === "dialog");
+    const mdFileInput = nodes(activeDialog).find(node => node.type === "input" && node.props?.type === "file" && node.props?.accept === ".zip,.md");
+    assert.ok(mdFileInput, "导入弹窗应有单文件 input");
+    const mdBytes = new TextEncoder().encode("---\nname: imported-one\ndescription: d\n---\nbody\n");
+    mdFileInput.props.onChange({ target: { files: [{ name: "SKILL.md", size: mdBytes.byteLength, arrayBuffer: async () => mdBytes.buffer }], value: "SKILL.md" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.label === t("dest.scope")).props.onChange("workspace");
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.label === t("dest.workspace")).props.onChange("D:/work/empty");
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    const importNowBtn = nodes(activeDialog).filter(node => node.children.includes(t("btn.import.now")) && node.props.onClick).at(-1);
+    assert.ok(importNowBtn && !importNowBtn.props.disabled, "导入弹窗选妥文件与目标后确认按钮可点击");
+    const listBeforeImport = calls.filter(c => c.url.endsWith("/workspaces")).length;
+    importNowBtn.props.onClick();
+    await settle();
+    const uploadReq = calls.filter(c => c.url.endsWith("/upload")).at(-1);
+    assert.equal(uploadReq?.body?.workspace, "D:/work/empty", "导入请求应携带目标工作区");
+    assert.equal(calls.filter(c => c.url.endsWith("/workspaces")).length, listBeforeImport + 1, "向工作区导入技能后刷新 /workspaces");
+
+    // 还原 empty 并切换到 alpha；验证项目页开关启停（带 workspace 但非计数路由）和全局页创建（无 workspace）都不无谓刷新 /workspaces。
+    workspaces[emptyIdx] = savedEmpty;
+    details["D:/work/empty"].roots = savedEmptyRoots;
+    await refreshProjects();
+    await choose("D:/work/alpha/packages/web");
+    const listBeforeToggle = calls.filter(c => c.url.endsWith("/workspaces")).length;
+    find(node => node.props["aria-label"] === t("skill.toggle") + " alpha-one").props.onClick();
+    await settle();
+    assert.equal(calls.filter(c => c.url.endsWith("/workspaces")).length, listBeforeToggle, "项目页技能启停不触发 /workspaces 刷新");
+
+    await tab("全局技能");
+    find(node => node.type === "action-button-fixture" && node.props["aria-label"] === t("btn.add")).props.onClick("create");
+    await settle();
+    const listBeforeGlobalCreate = calls.filter(c => c.url.endsWith("/workspaces")).length;
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.placeholder === t("create.name.placeholder")).props.onChange({ target: { value: "global-new" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.placeholder === t("create.description.placeholder")).props.onChange({ target: { value: "Global skill" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    nodes(activeDialog).find(node => node.props?.placeholder === t("create.body.placeholder")).props.onChange({ target: { value: "Global body" } });
+    render();
+    activeDialog = find(node => node.props?.role === "dialog");
+    const globalCreateNow = nodes(activeDialog).filter(node => node.children.includes(t("btn.create.now")) && node.props.onClick).at(-1);
+    assert.ok(globalCreateNow && !globalCreateNow.props.disabled, "全局新建按钮可点击");
+    globalCreateNow.props.onClick();
+    await settle();
+    assert.equal(calls.filter(c => c.url.endsWith("/workspaces")).length, listBeforeGlobalCreate, "全局新建技能不触发 /workspaces 刷新");
+    await tab("项目技能");
+    await choose("D:/work/alpha/packages/web");
+  }
 
   // 9. 全局页不受影响，仍是用户级来源。
   await tab("全局技能");
@@ -528,7 +738,7 @@ try {
   await settle();
   await tick(); await tick(); render();
   assert.equal(calls.filter(call => call.url.endsWith("/workspaces")).length, listCallsBeforeDelete + 1, "删除工作区后自动刷新工作区列表");
-  assert.deepEqual(picker().props.options.map(o => o.value), ["D:/work/beta"], "被删工作区不再出现在下拉列表");
+  assert.deepEqual(picker().props.options.map(o => o.value), ["D:/work/beta", "D:/work/custom-empty"], "被删工作区与纯空工作区不出现在下拉列表，保留含自定义来源的空工作区");
   assert.equal(picker().props.value, "D:/work/beta", "选中项被删后自动回落到剩余可用工作区");
 
   // 重新加回 alpha 时，此前已删除工作区的详情缓存应已清理，选回时重新拉取而非复用旧缓存。

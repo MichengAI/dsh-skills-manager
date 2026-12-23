@@ -65,6 +65,7 @@ try {
   assert.equal(gitRow.name, "git-project");
   assert.equal(gitRow.skillCount, 2, ".dsh 与 .claude 两个来源共两个技能");
   assert.equal(gitRow.available, true);
+  assert.equal(gitRow.hasCustomSources, false, "无自定义来源的工作区标记 hasCustomSources=false");
   assert.equal("skills" in gitRow, false, "折叠行不带技能内容");
   const plainRow = list.items.find((item) => item.projectRoot === resolve(plain));
   assert.equal(plainRow.skillCount, 2);

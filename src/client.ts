@@ -1096,6 +1096,8 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var wss = react.useState<ApiRoutes["/workspaces"]["items"]>([]), workspaceRows = wss[0], setWorkspaceRows = wss[1];
       var wps = react.useState(""), selectedWorkspace = wps[0], setSelectedWorkspace = wps[1];
       var selectedWorkspaceRef = react.useRef("");
+      // 当前查看的工作区刚被操作清空时暂留，避免立即跳走；切换、切页或刷新时再收起。
+      var pinnedEmptyWorkspaceRef = react.useRef("");
       var workspaceListRequest = react.useRef(0);
       var wls = react.useState<{ loading: boolean; error: string | null }>({ loading: false, error: null }), workspaceList = wls[0], setWorkspaceList = wls[1];
       var wds = react.useState<Record<string, { loading: boolean; error: string | null; roots: RootView[]; warnings?: Diagnostic[] }>>({}), workspaceDetails = wds[0], setWorkspaceDetails = wds[1];
@@ -1130,7 +1132,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var workspaceRequests = react.useRef<Record<string, number>>({});
       var workspaceEpoch = react.useRef(0);
       react.useEffect(function () { return function () { workspaceEpoch.current++; }; }, []);
-      var liveWorkspaceSyncRef = react.useRef<{ scope: string; modal: ModalState; loadWorkspaces: (readSelected?: boolean, forceDetail?: boolean) => Promise<unknown> }>({
+      var liveWorkspaceSyncRef = react.useRef<{ scope: string; modal: ModalState; loadWorkspaces: (readSelected?: boolean, forceDetail?: boolean, preserveSelectedEmpty?: boolean) => Promise<unknown> }>({
         scope: scope,
         modal: modal,
         loadWorkspaces: function () { return Promise.resolve([]); },
@@ -1147,7 +1149,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       }, []);
       function refresh(silent: boolean) { if (!silent) setSnapshot({ loading: true, error: null, data: snapshot.data }); return sessionApi("/state").then(function (data) { setSnapshot({ loading: false, error: null, data: data }); return data; }).catch(function (error) { setSnapshot({ loading: false, error: translateError(t, error), data: snapshot.data }); }); }
       react.useEffect(function () { refresh(false); }, []);
-      function post<K extends keyof ApiRoutes>(path: K, body: unknown, successKey?: string | null, successParams?: object, suppressGlobalError?: boolean): Promise<ApiRoutes[K]> { if (inflightRef.current) return Promise.reject({ error: "operation already in progress" }); inflightRef.current = true; setBusy(true); setResult(null); return sessionApi(path, { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(body || {}) }).then(function (data) { setResult({ ok: true, text: successKey ? t(successKey, successParams || data || {}) : t("result.updated") }); var scopedWorkspace = body && typeof (body as { workspace?: unknown }).workspace === "string" ? (body as { workspace: string }).workspace : ""; return Promise.all([refresh(true), scopedWorkspace ? loadWorkspaceDetail(scopedWorkspace) : null]).then(function () { return data; }); }).catch(function (error) { if (!suppressGlobalError) setResult({ ok: false, text: t("error.action", { error: translateError(t, error) }) }); throw error; }).finally(function () { inflightRef.current = false; setBusy(false); }); }
+      function post<K extends keyof ApiRoutes>(path: K, body: unknown, successKey?: string | null, successParams?: object, suppressGlobalError?: boolean): Promise<ApiRoutes[K]> { if (inflightRef.current) return Promise.reject({ error: "operation already in progress" }); inflightRef.current = true; setBusy(true); setResult(null); return sessionApi(path, { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(body || {}) }).then(function (data) { setResult({ ok: true, text: successKey ? t(successKey, successParams || data || {}) : t("result.updated") }); var scopedWorkspace = body && typeof (body as { workspace?: unknown }).workspace === "string" ? (body as { workspace: string }).workspace : ""; var isWorkspaceCountRoute = path === "/create" || path === "/upload" || path === "/delete" || path === "/trash-restore" || path === "/custom-source-remove" || path === "/root-path"; var affectsWorkspaceCounts = isWorkspaceCountRoute && !!scopedWorkspace; return Promise.all([refresh(true), scopedWorkspace ? loadWorkspaceDetail(scopedWorkspace) : null, affectsWorkspaceCounts ? loadWorkspaces(false, false, true) : null]).then(function () { return data; }); }).catch(function (error) { if (!suppressGlobalError) setResult({ ok: false, text: t("error.action", { error: translateError(t, error) }) }); throw error; }).finally(function () { inflightRef.current = false; setBusy(false); }); }
       function submitModalPost<K extends keyof ApiRoutes>(path: K, body: unknown, successKey?: string | null, successParams?: object): Promise<ApiRoutes[K] | void> {
         var requestEpoch = modalEpochRef.current;
         setModalError(null);
@@ -1227,7 +1229,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         sessionApi("/custom-source-add", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(modalWorkspace ? { sources: sources, workspace: modalWorkspace } : { sources: sources }) })
           .then(function (data) {
             var count = data && Array.isArray(data.added) ? data.added.length : sources.length;
-            return Promise.all([refresh(true), modalWorkspace ? loadWorkspaceDetail(modalWorkspace) : null]).then(function () {
+            return Promise.all([refresh(true), modalWorkspace ? loadWorkspaceDetail(modalWorkspace) : null, modalWorkspace ? loadWorkspaces(false, false, true) : null]).then(function () {
               setResult({ ok: true, text: t("customSource.added", { count: count }) });
               setCustomSourceScan(null);
               setCustomSourcePath("");
@@ -1336,14 +1338,20 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var filteredOptionsRoots = roots.filter(function (r) { return (r.skills || []).length > 0; });
       var activeSource = scope !== "project" && filteredOptionsRoots.some(function (root) { return root.key === source; }) ? source : "";
       function workspacePath(row: ApiRoutes["/workspaces"]["items"][number]) { return row.registeredPaths[0] || ""; }
+      function isProjectDropdownWorkspace(row: ApiRoutes["/workspaces"]["items"][number], pinnedPath?: string) {
+        var path = workspacePath(row);
+        return row.available && !!path && (row.skillCount > 0 || row.hasCustomSources === true || (!!pinnedPath && path === pinnedPath));
+      }
       var availableWorkspaces = workspaceRows.filter(function (row) { return row.available && !!workspacePath(row); });
+      var projectDropdownWorkspaces = workspaceRows.filter(function (row) { return isProjectDropdownWorkspace(row, pinnedEmptyWorkspaceRef.current); });
       function selectWorkspace(path: string) {
-        if (!workspaceRows.some(function (row) { return row.available && workspacePath(row) === path; })) return;
+        if (!projectDropdownWorkspaces.some(function (row) { return workspacePath(row) === path; })) return;
+        if (pinnedEmptyWorkspaceRef.current && pinnedEmptyWorkspaceRef.current !== path) pinnedEmptyWorkspaceRef.current = "";
         selectedWorkspaceRef.current = path;
         setSelectedWorkspace(path);
         if (!workspaceDetails[path]) loadWorkspaceDetail(path);
       }
-      function loadWorkspaces(readSelected = scope === "project", forceDetail = false) {
+      function loadWorkspaces(readSelected = scope === "project", forceDetail = false, preserveSelectedEmpty = false) {
         var epoch = workspaceEpoch.current, request = ++workspaceListRequest.current;
         var current = function () { return epoch === workspaceEpoch.current && request === workspaceListRequest.current; };
         setWorkspaceList({ loading: true, error: null });
@@ -1364,7 +1372,14 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
             });
             return changed ? next : previous;
           });
-          var selected = items.find(function (row) { return row.available && workspacePath(row) === selectedWorkspaceRef.current; }) || items.find(function (row) { return row.available && workspacePath(row); });
+          var previousSelected = selectedWorkspaceRef.current;
+          var nextPinned = "";
+          if (preserveSelectedEmpty && previousSelected) {
+            var previousRow = items.find(function (row) { return row.available && workspacePath(row) === previousSelected; });
+            if (previousRow && !(previousRow.skillCount > 0 || previousRow.hasCustomSources === true)) nextPinned = previousSelected;
+          }
+          pinnedEmptyWorkspaceRef.current = nextPinned;
+          var selected = items.find(function (row) { return isProjectDropdownWorkspace(row, nextPinned) && workspacePath(row) === previousSelected; }) || items.find(function (row) { return isProjectDropdownWorkspace(row, nextPinned); });
           var path = selected ? workspacePath(selected) : "";
           selectedWorkspaceRef.current = path;
           setSelectedWorkspace(path);
@@ -1373,6 +1388,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         }).catch(function (error) {
           if (!current()) return [];
           setWorkspaceRows([]);
+          pinnedEmptyWorkspaceRef.current = "";
           selectedWorkspaceRef.current = "";
           setSelectedWorkspace("");
           setWorkspaceList({ loading: false, error: translateError(t, error) });
@@ -1406,8 +1422,8 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         setWorkspaceDetails({});
         return loadWorkspaces(true, true);
       }
-      function openCreate() { setForm(Object.assign({}, form, { root: "dsh" })); setCreateDestination(defaultDestination()); setModal("create"); loadWorkspaces(); }
-      function openImport() { setResult(null); setUpload(null); setImportDestination(defaultDestination()); setModal("import"); loadWorkspaces(); }
+      function openCreate() { setForm(Object.assign({}, form, { root: "dsh" })); setCreateDestination(defaultDestination()); setModal("create"); loadWorkspaces(scope === "project", false, true); }
+      function openImport() { setResult(null); setUpload(null); setImportDestination(defaultDestination()); setModal("import"); loadWorkspaces(scope === "project", false, true); }
       var userDestinations = (data.writeDestinations || []).filter(function (item) { return item.key === "dsh" || item.key === "agents"; });
       // 项目条目用原项目的登记路径恢复：不依赖当前会话。找不到登记路径时不编造，交给服务端按会话判断。
       function trashRestoreBody(item: TrashItem) {
@@ -1955,7 +1971,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         if (project) {
           if (workspaceList.error) body = h("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.listFailed", { error: workspaceList.error }));
           else if (workspaceList.loading || selectedWorkspace && (!selectedDetail || selectedDetail.loading)) body = h("div", { className: "dssm-empty" }, t("workspace.loading"));
-          else if (!selectedWorkspace) body = h("div", { className: "dssm-empty" }, t(workspaceRows.length ? "workspace.unavailable" : "project.empty"));
+          else if (!selectedWorkspace) body = h("div", { className: "dssm-empty" }, t(!workspaceRows.length ? "project.empty" : availableWorkspaces.length ? "project.noSkills" : "workspace.unavailable"));
           else if (selectedDetail?.error) body = h("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.loadFailed", { error: selectedDetail.error }));
           else if (!rows.length && !query && !filters.status && !roots.some(function (r) { return r.custom === true; })) body = h("div", { className: "dssm-empty" }, t("workspace.noSkills"));
         }
@@ -2035,7 +2051,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         else if (actionVal === "root-path") openRootPathPicker();
       }
 
-      var skillControls = [ scope === "project" ? null : h("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function (item) { return h("div", { key: item[1], className: "dssm-stat" }, h("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), "")); })), scope === "project" || enabledDescriptionTokens < 1 ? null : h("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "≈" + enabledDescriptionTokens.toLocaleString(t("format.locale"))), h("span", { className: "dssm-token-summary-text" }, t("token.summaryLabel"))), h("div", { key: "filters", className: "dssm-filters" }, scope === "project" ? null : h("div", { className: "dssm-source-filter" }, h(SourceSelect, { value: activeSource, label: t("filter.source"), options: options, onChange: setSource })), h("div", { className: "dssm-status-filter" }, h(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })), scope === "project" ? h("div", { className: "dssm-project-filter" }, h(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !availableWorkspaces.length, options: availableWorkspaces.map(function (row) { return { value: workspacePath(row), label: row.name + (availableWorkspaces.filter(function (other) { return other.name === row.name; }).length > 1 ? " · " + workspacePath(row) : "") }; }), onChange: selectWorkspace })) : null, h(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }),
+      var skillControls = [ scope === "project" ? null : h("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function (item) { return h("div", { key: item[1], className: "dssm-stat" }, h("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), "")); })), scope === "project" || enabledDescriptionTokens < 1 ? null : h("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "≈" + enabledDescriptionTokens.toLocaleString(t("format.locale"))), h("span", { className: "dssm-token-summary-text" }, t("token.summaryLabel"))), h("div", { key: "filters", className: "dssm-filters" }, scope === "project" ? null : h("div", { className: "dssm-source-filter" }, h(SourceSelect, { value: activeSource, label: t("filter.source"), options: options, onChange: setSource })), h("div", { className: "dssm-status-filter" }, h(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })), scope === "project" ? h("div", { className: "dssm-project-filter" }, h(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !projectDropdownWorkspaces.length, options: projectDropdownWorkspaces.map(function (row) { return { value: workspacePath(row), label: row.name + (projectDropdownWorkspaces.filter(function (other) { return other.name === row.name; }).length > 1 ? " · " + workspacePath(row) : "") }; }), onChange: selectWorkspace })) : null, h(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }),
         scope !== "trash" ? h("div", { className: "dssm-filter-actions" },
           filterActionButton(t("btn.refresh"), strokeIcon("M13.5 8A5.5 5.5 0 118 2.5c2.3 0 4.3 1.4 5.1 3.5m.4-3.5v3.5H10"), function () { refresh(false); if (scope === "project") refreshWorkspaceDetails(); }, busy || snapshot.loading),
           h(SourceSelect, {

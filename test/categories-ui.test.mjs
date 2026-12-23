@@ -31,10 +31,14 @@ const globalData = {
 };
 const workspaces = [
   { name: "alpha", path: "D:/work/alpha", projectRoot: "D:/work/alpha", registeredPaths: ["D:/work/alpha"], available: true, skillCount: 2 },
+  { name: "other", path: "D:/work/other", projectRoot: "D:/work/other", registeredPaths: ["D:/work/other"], available: true, skillCount: 1 },
   { name: "empty-notes", path: "D:/work/empty", projectRoot: "D:/work/empty", registeredPaths: ["D:/work/empty"], available: true, skillCount: 0 },
 ];
 const details = {
   "D:/work/empty": { warnings: [], roots: [] },
+  "D:/work/other": { warnings: [], roots: [
+    { key: "project-dsh:o", scope: "project", kind: "project-dsh", localeKey: "projectDsh", mutable: true, path: "D:/work/other/.dsh/skills", projectRoot: "D:/work/other", categories: [], skills: [skill("other-one")] },
+  ] },
   "D:/work/alpha": { warnings: [], roots: [
     { key: "project-dsh:a", scope: "project", kind: "project-dsh", localeKey: "projectDsh", mutable: true, path: "D:/work/alpha/.dsh/skills", projectRoot: "D:/work/alpha", categories: [{ id: "pwork", name: "项目工作" }], skills: [skill("alpha-one", { categoryId: "pwork" }), skill("alpha-two", { enabled: false })] },
   ] },
@@ -307,7 +311,8 @@ try {
   await tab("项目技能");
   const picker = find(node => node.props["aria-label"] === t("filter.workspace"));
   assert.ok(picker, "项目页使用顶部工作区选择器");
-  assert.ok(picker.props.options.some(option => option.label === "empty-notes"), "空工作区也列在浏览下拉中");
+  assert.equal(picker.props.options.some(option => option.label === "empty-notes"), false, "纯空工作区默认隐藏在浏览下拉中");
+  assert.ok(picker.props.options.some(option => option.label === "other"), "有技能的工作区列在浏览下拉中");
   assert.equal(nodes().some(node => node.props.className === "dssm-workspace"), false, "移除外层工作区折叠");
   const projectSource = sources().find((node) => node.props["data-source-key"] === "project-dsh:a");
   assert.ok(projectSource, "找到项目来源卡片");
@@ -330,7 +335,7 @@ try {
       find(node => node.props["aria-label"] === t("category.name")).props.onChange({ target: { value: "新的分类" } });
       render();
     }
-    find(node => node.props["aria-label"] === t("filter.workspace")).props.onChange("D:/work/empty");
+    find(node => node.props["aria-label"] === t("filter.workspace")).props.onChange("D:/work/other");
     await settle();
     const expectedConfirmText = action === "category.rename" ? t("btn.confirm") : t(action);
     const confirmBtn = nodes().filter(node => node.children.includes(expectedConfirmText) && node.props.onClick).at(-1);

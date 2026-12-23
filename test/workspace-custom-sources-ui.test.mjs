@@ -27,7 +27,7 @@ assert.match(clientSource, /\.dssm-custom-candidate-state\{[^}]*white-space:nowr
 assert.match(clientSource, /\.dssm-custom-candidate button\{flex:none;white-space:nowrap\}/, "候选与孤儿移除按钮不折行也不被长路径挤压");
 let workspaces = [
   { name: "alpha", path: "D:/work/alpha", projectRoot: "D:/work/alpha", registeredPaths: ["D:/work/alpha/packages/web"], available: true, skillCount: 1 },
-  { name: "beta", path: "D:/work/beta", projectRoot: "D:/work/beta", registeredPaths: ["D:/work/beta"], available: true, skillCount: 0 },
+  { name: "beta", path: "D:/work/beta", projectRoot: "D:/work/beta", registeredPaths: ["D:/work/beta"], available: true, skillCount: 0, hasCustomSources: true },
 ];
 const details = {
   "D:/work/alpha": {
@@ -221,11 +221,13 @@ try {
   assert.deepEqual(scanReq.body, { path: ".", workspace: "D:/work/alpha/packages/web" }, "扫描请求携带当前工作区");
   const addCandBtn = find((node) => node.props.className === "dssm-custom-scan") && nodes(find((node) => node.props.className === "dssm-custom-scan")).find((node) => node.children?.includes(t("customSource.addOne")));
   assert.ok(addCandBtn, "扫描后显示添加按钮");
+  const wsListCallsBeforeAdd = calls.filter((c) => c.url.endsWith("/workspaces")).length;
   addCandBtn.props.onClick();
   await settle();
   const addReq = calls.filter((c) => c.url.endsWith("/custom-source-add")).at(-1);
   assert.equal(addReq.body.workspace, "D:/work/alpha/packages/web", "添加请求携带当前工作区");
   assert.equal(addReq.body.sources[0].path, "D:/work/alpha/.my-agent/skills");
+  assert.equal(calls.filter((c) => c.url.endsWith("/workspaces")).length, wsListCallsBeforeAdd + 1, "工作区添加自定义来源后刷新 /workspaces");
 
   // 5. 列表刷新后出现工作区自定义来源卡片，且带「修改技能目录」图标按钮。
   const customGroup = find((node) => node.props["data-source-key"] === "project-custom:aaaa1111bbbb2222:my-agent");
@@ -240,21 +242,25 @@ try {
   assert.equal(editInput.props.value, "D:/work/alpha/.my-agent/skills");
   editInput.props.onChange({ target: { value: ".other-agent/skills" } });
   render();
+  const wsListCallsBeforeSave = calls.filter((c) => c.url.endsWith("/workspaces")).length;
   nodes().filter((node) => node.children?.includes(t("rootPath.save"))).at(-1).props.onClick();
   await settle();
   const saveReq = calls.filter((c) => c.url.endsWith("/root-path")).at(-1);
   assert.deepEqual(saveReq.body, { key: "project-custom:aaaa1111bbbb2222:my-agent", path: ".other-agent/skills", workspace: "D:/work/alpha/packages/web" }, "保存路径带 workspace");
+  assert.equal(calls.filter((c) => c.url.endsWith("/workspaces")).length, wsListCallsBeforeSave + 1, "工作区修改来源路径后刷新 /workspaces");
 
-  // 再次打开并点击移除登记（验证移除后只多刷一次 /workspace-skills）
+  // 再次打开并点击移除登记（验证移除后只多刷一次 /workspace-skills 且刷新 /workspaces）
   find((node) => String(node.props["aria-label"] || "").startsWith(t("rootPath.edit")), find((node) => node.props["data-source-key"] === "project-custom:aaaa1111bbbb2222:my-agent")).props.onClick();
   render();
   const removeBtn = find((node) => node.children?.includes(t("customSource.remove")));
   assert.ok(removeBtn, "工作区自定义来源编辑弹窗显示移除登记按钮");
   const wsSkillCallsBeforeRemove = calls.filter((c) => c.url.endsWith("/workspace-skills")).length;
+  const wsListCallsBeforeRemove = calls.filter((c) => c.url.endsWith("/workspaces")).length;
   removeBtn.props.onClick();
   await settle();
   const wsSkillCallsAfterRemove = calls.filter((c) => c.url.endsWith("/workspace-skills")).length;
   assert.equal(wsSkillCallsAfterRemove - wsSkillCallsBeforeRemove, 1, "移除工作区自定义来源后只刷新一次 /workspace-skills");
+  assert.equal(calls.filter((c) => c.url.endsWith("/workspaces")).length, wsListCallsBeforeRemove + 1, "移除工作区自定义来源后刷新 /workspaces");
   const removeReq = calls.filter((c) => c.url.endsWith("/custom-source-remove")).at(-1);
   assert.deepEqual(removeReq.body, { id: "project-custom:aaaa1111bbbb2222:my-agent", workspace: "D:/work/alpha/packages/web" }, "移除请求携带 workspace");
   assert.equal(find((node) => node.props["data-source-key"] === "project-custom:aaaa1111bbbb2222:my-agent"), undefined, "移除后来源分组立即消失");
@@ -289,10 +295,12 @@ try {
   assert.ok(orphanAlert && String(orphanAlert.children?.[0] || "").includes(t("error.customSource.unknown")), "无选中来源弹窗中孤儿移除失败也应在弹窗内展示错误提示");
   assert.ok(find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent")), "移除失败时孤儿条目仍保留");
   failOrphanRemove = false;
+  const wsListCallsBeforeOrphanRemove = calls.filter((c) => c.url.endsWith("/workspaces")).length;
   find((node) => node.children?.includes(t("customSource.remove")), find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent"))).props.onClick();
   await settle();
   const orphanRemoveReq = calls.filter((c) => c.url.endsWith("/custom-source-remove")).at(-1);
   assert.deepEqual(orphanRemoveReq.body, { id: "project-custom:eeee5555ffff6666:gone-agent" }, "孤儿清理请求不带 workspace");
+  assert.equal(calls.filter((c) => c.url.endsWith("/workspaces")).length, wsListCallsBeforeOrphanRemove, "清理孤儿自定义来源不触发无谓的 /workspaces 扫描");
   assert.equal(find((node) => node.props.className === "dssm-custom-candidate" && JSON.stringify(node.children).includes("Gone Agent")), undefined, "清理后孤儿条目从弹窗消失");
   assert.equal(find((node) => node.props.role === "alert", dialog()), undefined, "再次清理成功后弹窗内错误提示消失");
 
