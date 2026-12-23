@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.21] - 2026-12-23
+
+### Auto-hide Empty Workspaces in Project Skills Dropdown
+
+- **Hide workspaces without skills**: the **Project skills** workspace dropdown now hides available workspaces that have no skills and no registered custom source folders, making it easier to find active projects when many workspaces are registered (#121, thanks @Hoomarck). Empty workspaces with registered custom source folders (including missing directories) stay visible so you can still manage or remove them.
+- **Clear empty state when no workspaces have skills**: when all registered workspaces are available but none contain any skills, the dropdown is disabled and displays a unified empty-state message.
+- **Automatic refresh without jarring jumps**: creating, importing, moving to Trash, restoring skills, or adding, editing, or removing workspace custom sources updates the workspace dropdown automatically. If you remove the last skill from the workspace you are currently viewing, the view stays put until you switch workspaces, switch tabs, or click refresh.
+- **Create and import targets remain complete**: the target workspace selector inside the **Create skill** and **Import skill** dialogs still lists all available empty workspaces so you can add the first skill to any workspace.
+
 ## [1.5.20] - 2026-12-22
 
 ### Russian UI Localization
