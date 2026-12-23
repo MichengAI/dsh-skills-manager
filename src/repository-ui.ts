@@ -1,6 +1,6 @@
 type RepositoryAction = "add" | "remove" | "refresh" | "detail" | "install" | "installMany" | "uninstall" | "uninstallMany" | "preview" | "previewMany" | "update" | "updateMany" | "rollback";
 import type * as React from 'react';
-import type { ApiCall, ApiRoutes, Translate, ModalProps, SourceSelectProps } from './client-types.js';
+import type { ApiCall, ApiRoutes, ClawHubUpdateItem, Translate, ModalProps, SourceSelectProps } from './client-types.js';
 import type { DestinationKit, DestinationValue, PresetDestination } from './destination-types.js';
 import type { WorkspaceRow } from './core.js';
 import type { InstallSource, Diagnostic, RepositoryRoot, RepositoryDestination } from './types.js';
@@ -10,8 +10,8 @@ type RepoSkill = RepoView['skills'][number] & { installations?: RepoCopy[] };
 type CopyTarget = { root?: RepositoryRoot; workspace?: string };
 type Feedback = {error?: boolean; payload?: unknown; key?: string; name?: string; text?: string; params?: Record<string, unknown>};
 type Installation = Feedback & CopyTarget & {id: string; path: string; pending?: boolean; action?: 'install' | 'uninstall'};
-type CatalogCopy = { id: string; name: string; installedRoot: RepositoryRoot; installedWorkspace?: string; canUninstall?: boolean };
-type RepoModal = {type: 'add' | 'manage'} | {type: 'remove'; repo: RepoView} | {type: 'install' | 'uninstall'; repo: RepoView; skill: RepoSkill; copy?: RepoCopy} | {type: 'detail'; repo: RepoView; detail?: ApiRoutes['/repositories/detail']; loading?: boolean; failed?: boolean} | {type: 'catalog-detail'; detail?: ApiRoutes['/catalog/detail']; loading?: boolean; failed?: boolean} | {type: 'catalog-install'; target: CatalogTarget} | {type: 'catalog-uninstall'; copy: CatalogCopy} | {type: 'review' | 'rollback'; repo: RepoView; skill: RepoSkill; copy: RepoCopy; detail: ApiRoutes['/repositories/preview']} | {type: 'bulk-review'} | {type: 'bulk-done'};
+type CatalogCopy = { id: string; name: string; installedRoot: RepositoryRoot; installedWorkspace?: string; canUninstall?: boolean; version?: string; canRollback?: boolean; localModified?: boolean };
+type RepoModal = {type: 'add' | 'manage'} | {type: 'remove'; repo: RepoView} | {type: 'install' | 'uninstall'; repo: RepoView; skill: RepoSkill; copy?: RepoCopy} | {type: 'detail'; repo: RepoView; detail?: ApiRoutes['/repositories/detail']; loading?: boolean; failed?: boolean} | {type: 'catalog-detail'; detail?: ApiRoutes['/catalog/detail']; loading?: boolean; failed?: boolean} | {type: 'catalog-install'; target: CatalogTarget} | {type: 'catalog-uninstall'; copy: CatalogCopy} | {type: 'catalog-review' | 'catalog-rollback'; copy: CatalogCopy; detail: ApiRoutes['/catalog/preview-update']} | {type: 'review' | 'rollback'; repo: RepoView; skill: RepoSkill; copy: RepoCopy; detail: ApiRoutes['/repositories/preview']} | {type: 'bulk-review'} | {type: 'bulk-done'};
 type BulkBucket = PreviewBucket | 'available' | 'conflict' | 'uninstallable' | 'rollbackable' | 'unavailable' | 'error';
 type BulkItem = { key: string; repo: RepoView; skill: RepoSkill; copy?: RepoCopy; token?: string; bucket: BulkBucket; error?: unknown };
 type BulkPolicy = { localModified: 'skip' | 'overwrite' };
@@ -32,6 +32,18 @@ export const repositoryLocales = {
     "repo.catalog.loadMore": "再加载 10 条",
     "repo.catalog.installRefreshWarning": "技能已安装并启用，但列表刷新失败。请重新打开发现页；不要重复安装。",
     "repo.catalog.uninstallRefreshWarning": "技能已移入回收站，但列表刷新失败。请刷新技能列表或重新打开设置页；不要重复卸载。",
+    "repo.catalog.checkUpdates": "检查 ClawHub 更新",
+    "repo.catalog.checkingUpdates": "检查中…",
+    "repo.catalog.installedPanel": "已安装的 ClawHub 技能：{count}",
+    "repo.catalog.installedSub": "检查最新版后可预览差异并备份更新",
+    "repo.catalog.unknownVersion": "未知原版本",
+    "repo.catalog.current": "已是最新",
+    "repo.catalog.localModifiedTag": "本地已修改",
+    "repo.catalog.legacyBaselineWarning": "历史安装记录缺少原始文件基线，无法自动判断是否改过本地文件；确认后将先完整备份当前目录再替换。",
+    "repo.catalog.checkFailed": "检查失败",
+    "repo.catalog.changelog": "更新说明",
+    "error.catalog.handoff": "该技能由外部 GitHub 分发，暂不支持市场包在线更新。",
+    "error.catalog.tooMany": "单次最多检查 50 个 ClawHub 技能，请卸载部分后重试。",
     "repo.installElsewhere": "安装到其他位置", "repo.destinationUnavailable": "原项目未登记或目录不可用，无法管理此副本。请在侧栏重新登记原项目后刷新。", "repo.scope.user": "全局", "repo.scope.project": "项目", "repo.scope.preset": "预设", "repo.source.dsh": "DSH", "repo.source.agents": "Shared Agent",
     "repo.refreshing": "正在检查更新…", "repo.refreshed": "刷新与更新检查完成", "repo.partialRefreshFailed": "部分仓库检查更新失败（{names}），其余已完成", "repo.listSeparator": "、", "repo.brandTitle": "{brand} 仓库", "repo.detailLoading": "正在读取技能说明…",
     "repo.local": "本机", "repo.source": "安装来源", "repo.update": "可更新", "repo.review": "查看更新", "repo.rollback": "恢复上一版", "repo.confirmUpdate": "备份并更新", "repo.confirmRollback": "备份并恢复", "repo.overwrite": "备份本地修改并替换", "repo.modified": "检测到本地修改。替换会覆盖当前文件，原文件将完整备份，可恢复。", "repo.noChanges": "文件内容没有变化。", "repo.added": "新增", "repo.removed": "删除", "repo.modifiedFile": "修改", "repo.updating": "更新中…", "repo.updateProgress": "正在校验、备份并替换，请稍候…", "repo.updateSuccess": "更新完成，已保留上一版备份。", "repo.rollbackSuccess": "已恢复上一版。", "repo.manageUpdate": "管理更新", "error.repo.modified": "存在本地修改，请预览并确认备份后替换。",
@@ -67,6 +79,18 @@ export const repositoryLocales = {
     "repo.catalog.loadMore": "Load 10 more",
     "repo.catalog.installRefreshWarning": "Installed and enabled, but the list could not refresh. Reopen Discover Skills; do not install again.",
     "repo.catalog.uninstallRefreshWarning": "Moved to trash, but the list could not refresh. Refresh the skill list or reopen Settings; do not uninstall again.",
+    "repo.catalog.checkUpdates": "Check ClawHub updates",
+    "repo.catalog.checkingUpdates": "Checking…",
+    "repo.catalog.installedPanel": "Installed ClawHub skills: {count}",
+    "repo.catalog.installedSub": "Check for the latest version, preview changes, and back up before updating",
+    "repo.catalog.unknownVersion": "Unknown previous version",
+    "repo.catalog.current": "Up to date",
+    "repo.catalog.localModifiedTag": "Locally modified",
+    "repo.catalog.legacyBaselineWarning": "This legacy install has no original file baseline, so local edits cannot be detected automatically. Confirming backs up the current directory before replacing it.",
+    "repo.catalog.checkFailed": "Check failed",
+    "repo.catalog.changelog": "Release notes",
+    "error.catalog.handoff": "This skill is distributed via external GitHub and cannot be updated as a ClawHub package.",
+    "error.catalog.tooMany": "At most 50 ClawHub skills can be checked at once. Remove some skills and try again.",
     "repo.installElsewhere": "Install elsewhere", "repo.destinationUnavailable": "The original project is unregistered or unavailable. Re-register it in the sidebar and refresh to manage this copy.", "repo.scope.user": "Global", "repo.scope.project": "Project", "repo.scope.preset": "Preset", "repo.source.dsh": "DSH", "repo.source.agents": "Shared Agent",
     "repo.refreshing": "Checking updates…", "repo.refreshed": "Refresh and update check completed", "repo.partialRefreshFailed": "Failed to check updates for some repositories ({names}); others completed.", "repo.listSeparator": ", ", "repo.brandTitle": "{brand} repository", "repo.detailLoading": "Loading skill instructions…",
     "repo.local": "Local", "repo.source": "Installed from", "repo.update": "Update available", "repo.review": "Review update", "repo.rollback": "Restore previous version", "repo.confirmUpdate": "Back up and update", "repo.confirmRollback": "Back up and restore", "repo.overwrite": "Back up local edits and replace", "repo.modified": "Local edits detected. Replacement overwrites current files and keeps a complete backup for restoration.", "repo.noChanges": "No file changes.", "repo.added": "Added", "repo.removed": "Removed", "repo.modifiedFile": "Modified", "repo.updating": "Updating…", "repo.updateProgress": "Verifying, backing up and replacing files. Please wait…", "repo.updateSuccess": "Updated. Previous version backed up.", "repo.rollbackSuccess": "Previous version restored.", "repo.manageUpdate": "Manage updates", "error.repo.modified": "Local edits detected. Review and confirm replacement with a backup.",
@@ -102,6 +126,18 @@ export const repositoryLocales = {
     "repo.catalog.loadMore": "Загрузить ещё 10",
     "repo.catalog.installRefreshWarning": "Установлен и включён, но список не удалось обновить. Откройте «Обзор» заново; не устанавливайте навык повторно.",
     "repo.catalog.uninstallRefreshWarning": "Перемещено в Корзину, но список не удалось обновить. Обновите список навыков или откройте настройки заново; не удаляйте навык повторно.",
+    "repo.catalog.checkUpdates": "Проверить обновления ClawHub",
+    "repo.catalog.checkingUpdates": "Проверка…",
+    "repo.catalog.installedPanel": "Установленные навыки ClawHub: {count}",
+    "repo.catalog.installedSub": "Проверьте последнюю версию, просмотрите изменения и создайте резервную копию перед обновлением",
+    "repo.catalog.unknownVersion": "Исходная версия неизвестна",
+    "repo.catalog.current": "Актуальная версия",
+    "repo.catalog.localModifiedTag": "Изменён локально",
+    "repo.catalog.legacyBaselineWarning": "Для этой старой установки отсутствует исходный снимок файлов, поэтому локальные изменения нельзя определить автоматически. Перед заменой текущий каталог будет полностью сохранён в резервную копию.",
+    "repo.catalog.checkFailed": "Ошибка проверки",
+    "repo.catalog.changelog": "Описание изменений",
+    "error.catalog.handoff": "Этот навык распространяется через внешний GitHub и не поддерживает онлайн-обновление пакетом ClawHub.",
+    "error.catalog.tooMany": "За один раз можно проверить не более 50 навыков ClawHub. Удалите часть навыков и повторите попытку.",
     "repo.installElsewhere": "Установить в другое место",
     "repo.destinationUnavailable": "Исходный проект не зарегистрирован или недоступен. Зарегистрируйте его заново в боковой панели и обновите список, чтобы управлять этой копией.",
     "repo.scope.user": "Глобальные",
@@ -508,6 +544,9 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const [catalogCopies, setCatalogCopies] = react.useState<CatalogCopy[]>([]);
     const [catalogUnknownIds, setCatalogUnknownIds] = react.useState<string[]>([]);
     const [catalogWarnings, setCatalogWarnings] = react.useState<Array<{id: string; code: string; error: string}>>([]);
+    const [clawhubUpdateMap, setClawhubUpdateMap] = react.useState<Record<string, ClawHubUpdateItem>>({});
+    const [clawhubChecking, setClawhubChecking] = react.useState(false);
+    const [clawhubPanelCollapsed, setClawhubPanelCollapsed] = react.useState(false);
     const [copyState, setCopyState] = react.useState<"idle" | "copied" | "failed">("idle");
     function copyText(text: string) {
       if (typeof navigator === "undefined" || !navigator.clipboard) { setCopyState("failed"); return; }
@@ -1013,7 +1052,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
           const installed = await api("/catalog/install", { method: "POST", headers, body: JSON.stringify({ ...target, ...scope }), signal: controller.signal });
           if (!mounted.current) return;
           setCatalogInstallIds(prev => prev.includes(catalogId) ? prev : [...prev, catalogId]);
-          setCatalogCopies(prev => prev.some(copy => copy.id === catalogId && copy.installedRoot === installedRoot && copy.installedWorkspace === scope.workspace) ? prev : [...prev, { id: catalogId, name: installed.name, installedRoot, ...(scope.workspace ? { installedWorkspace: scope.workspace } : {}), canUninstall: true }]);
+          setCatalogCopies(prev => prev.some(copy => copy.id === catalogId && copy.installedRoot === installedRoot && copy.installedWorkspace === scope.workspace) ? prev : [...prev, { id: catalogId, name: installed.name, installedRoot, ...(scope.workspace ? { installedWorkspace: scope.workspace } : {}), canUninstall: true, ...(installed.version ? { version: installed.version } : {}), canRollback: false }]);
           setFeedback({ key: "repo.installSuccess", name: target.name });
           setModal(null);
           const refreshed = await Promise.allSettled([load(), Promise.resolve().then(() => onInstalled?.())]);
@@ -1178,7 +1217,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     function isBusyModal(m: RepoModal | null) {
       if (!m) return false;
       if (m.type === "bulk-review") return bulk?.phase === "running";
-      return m.type === "install" || m.type === "uninstall" || m.type === "catalog-install" || m.type === "catalog-uninstall" || m.type === "review" || m.type === "rollback";
+      return m.type === "install" || m.type === "uninstall" || m.type === "catalog-install" || m.type === "catalog-uninstall" || m.type === "catalog-review" || m.type === "catalog-rollback" || m.type === "review" || m.type === "rollback";
     }
     function close() { if (locked.current && isBusyModal(modal)) return; setCopyState("idle"); if (modal && (modal.type === "bulk-review" || modal.type === "bulk-done")) setBulk(null); setModal(null); }
     function openInstallation(type: 'install' | 'uninstall', repo: RepoView, skill: RepoSkill, copy?: RepoCopy) {
@@ -1864,6 +1903,21 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
           busy ? h('div', { role: 'status', 'aria-live': 'polite' }, t('repo.uninstallProgress')) : null, feedbackNode);
         footer = h(react.Fragment, null, button('repo.cancel', close), button(busy ? 'repo.uninstalling' : 'repo.confirmUninstall', confirmCatalogUninstall, true, busy, true));
       }
+      if (modal.type === "catalog-review" || modal.type === "catalog-rollback") {
+        const isRollback = modal.type === "catalog-rollback";
+        const d = modal.detail;
+        const versionLine = (d.fromVersion ? "v" + d.fromVersion : t("repo.catalog.unknownVersion")) + " → " + (d.toVersion ? "v" + d.toVersion : t("repo.catalog.unknownVersion"));
+        const legacyNoBaseline = modal.copy.localModified === undefined && d.localModified;
+        body = h("div", { className: "dssm-repo-panel", "aria-busy": busy },
+          h("div", { className: "dssm-name" }, modal.copy.name),
+          h("div", { className: "dssm-repo-metadata" }, catalogCopyName(modal.copy)),
+          h("div", { className: "dssm-repo-metadata" }, modal.copy.id + " · " + versionLine),
+          d.changelog ? h("p", { className: "dssm-desc" }, t("repo.catalog.changelog") + " · " + d.changelog) : null,
+          d.localModified ? h("p", { className: "dssm-feedback dssm-warning", role: "alert" }, t(legacyNoBaseline ? "repo.catalog.legacyBaselineWarning" : "repo.modified")) : null,
+          d.changes.length ? h("ul", { style: { maxHeight: "240px", overflow: "auto", overflowWrap: "anywhere", paddingLeft: "20px" } }, d.changes.map(change => h("li", { key: change.path }, t("repo." + (change.kind === "modified" ? "modifiedFile" : change.kind)) + " · " + change.path))) : h("p", null, t("repo.noChanges")),
+          busy ? h("div", { role: "status" }, t("repo.updateProgress")) : null, feedbackNode);
+        footer = h(react.Fragment, null, button("repo.cancel", close), button(d.localModified ? "repo.overwrite" : isRollback ? "repo.confirmRollback" : "repo.confirmUpdate", confirmCatalogUpdate, false, busy || !d.changes.length));
+      }
       if (modal.type === "detail" && modal.detail) {
         const detail = modal.detail;
         body = h("div", { className: "dssm-repo-panel" },
@@ -1885,7 +1939,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         );
       }
       if (modal.type === "detail" && !modal.detail) body = h("div", { role: "status", className: "dssm-repo-panel" }, modal.loading ? t("repo.detailLoading") : null, modal.failed ? feedbackNode : null);
-      dialog = h(Modal, { className: (modal.type === "detail" || modal.type === "catalog-detail" || modal.type === "bulk-review" || modal.type === "bulk-done") ? "dssm-modal-wide" : undefined, title: modal.type === "bulk-review" ? t("repo.bulk.preflightTitle") : modal.type === "bulk-done" ? t("repo.bulk.doneTitle") : t("repo." + (modal.type === "catalog-detail" ? "detail" : modal.type === "catalog-install" ? "install" : modal.type === "catalog-uninstall" ? "uninstall" : modal.type === "remove" ? "remove" : modal.type)), description, footer, closeLabel: t("repo.close"), onClose: close }, body);
+      dialog = h(Modal, { className: (modal.type === "detail" || modal.type === "catalog-detail" || modal.type === "bulk-review" || modal.type === "bulk-done") ? "dssm-modal-wide" : undefined, title: modal.type === "bulk-review" ? t("repo.bulk.preflightTitle") : modal.type === "bulk-done" ? t("repo.bulk.doneTitle") : t("repo." + (modal.type === "catalog-detail" ? "detail" : modal.type === "catalog-install" ? "install" : modal.type === "catalog-uninstall" ? "uninstall" : modal.type === "catalog-review" ? "review" : modal.type === "catalog-rollback" ? "rollback" : modal.type === "remove" ? "remove" : modal.type)), description, footer, closeLabel: t("repo.close"), onClose: close }, body);
     }
 
     function catalogInstalled(id: string) { return catalogInstallIds.includes(id) || catalogCopiesOf(id).length > 0; }
@@ -1900,11 +1954,134 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
             await api("/delete", { method: "POST", headers, body: JSON.stringify({ name: copy.name, root: copy.installedRoot, ...(copy.installedWorkspace ? { workspace: copy.installedWorkspace } : {}) }) });
             if (!mounted.current) return;
             setCatalogCopies(prev => prev.filter(item => item !== copy && !(item.id === copy.id && item.installedRoot === copy.installedRoot && item.installedWorkspace === copy.installedWorkspace)));
+            setClawhubUpdateMap(prev => {
+              const copyK = catalogCopyKey(copy);
+              if (!(copyK in prev)) return prev;
+              const next = { ...prev };
+              delete next[copyK];
+              return next;
+            });
             setFeedback({ key: "repo.uninstallSuccess", name: copy.name });
             setModal(null);
             const refreshed = await Promise.allSettled([load(), Promise.resolve().then(() => onInstalled?.())]);
             if (mounted.current && refreshed.some(result => result.status === "rejected")) setFeedback({ key: "repo.catalog.uninstallRefreshWarning", name: copy.name });
           }, false);
+        }
+        function catalogCopyKey(copy: CatalogCopy) { return JSON.stringify([copy.id, copy.installedRoot, copy.installedWorkspace || ""]); }
+        function checkClawHubUpdates() {
+          return perform(async () => {
+            setClawhubChecking(true);
+            try {
+              const result = await api("/catalog/check-updates", { method: "POST", headers, body: JSON.stringify({}) });
+              if (!mounted.current) return;
+              const next: Record<string, ClawHubUpdateItem> = {};
+              for (const item of result.items || []) {
+                next[catalogCopyKey(item)] = item;
+              }
+              setClawhubUpdateMap(next);
+              setClawhubPanelCollapsed(false);
+            } finally {
+              if (mounted.current) setClawhubChecking(false);
+            }
+          }, false);
+        }
+        function openCatalogPreview(copy: CatalogCopy, rollback = false) {
+          return perform(async () => {
+            const known = clawhubUpdateMap[catalogCopyKey(copy)];
+            const body: Record<string, unknown> = {
+              id: copy.id,
+              name: copy.name,
+              root: copy.installedRoot,
+              ...(copy.installedWorkspace ? { workspace: copy.installedWorkspace } : {}),
+            };
+            if (rollback) {
+              body.rollback = true;
+            } else if (known?.latestVersion) {
+              body.version = known.latestVersion;
+            }
+            const detail = await api("/catalog/preview-update", { method: "POST", headers, body: JSON.stringify(body) });
+            if (mounted.current) setModal({ type: rollback ? "catalog-rollback" : "catalog-review", copy, detail });
+          }, false);
+        }
+        function confirmCatalogUpdate() {
+          if (!modal || (modal.type !== "catalog-review" && modal.type !== "catalog-rollback")) return;
+          const isRollback = modal.type === "catalog-rollback";
+          const { copy, detail } = modal;
+          return perform(async () => {
+            const payload: Record<string, unknown> = {
+              id: copy.id,
+              name: copy.name,
+              root: copy.installedRoot,
+              ...(copy.installedWorkspace ? { workspace: copy.installedWorkspace } : {}),
+              token: detail.token,
+              ...(detail.localModified ? { overwrite: true } : {}),
+            };
+            if (!isRollback) payload.version = detail.toVersion;
+            const res = await api(isRollback ? "/catalog/rollback" : "/catalog/update", { method: "POST", headers, body: JSON.stringify(payload) });
+            if (!mounted.current) return;
+            setModal(null);
+            setFeedback({ key: isRollback ? "repo.rollbackSuccess" : "repo.updateSuccess", name: copy.name });
+            setClawhubUpdateMap(prev => {
+              const copyK = catalogCopyKey(copy);
+              if (!prev[copyK]) return prev;
+              const updated = { ...prev };
+              updated[copyK] = {
+                ...prev[copyK],
+                currentVersion: res.version ?? null,
+                localModified: false,
+                canRollback: true,
+                status: prev[copyK].latestVersion && res.version && prev[copyK].latestVersion === res.version ? "current" : prev[copyK].latestVersion ? "update" : "unknown",
+              };
+              return updated;
+            });
+            await Promise.allSettled([load(), Promise.resolve().then(() => onInstalled?.())]);
+          }, false);
+        }
+        function renderClawHubUpdatePanel() {
+          const copies = sortCopies(catalogCopies.filter(copy => copy.id.startsWith("clawhub:")));
+          if (!copies.length) return null;
+          const open = !clawhubPanelCollapsed;
+          return h("div", { className: "dssm-upd-panel" + (open ? " open" : "") },
+            h("div", { className: "dssm-upd-head", style: { display: "flex", alignItems: "center", gap: 8 } },
+              h("button", { type: "button", className: "dssm-upd-head", style: { flex: 1, padding: 0, border: 0, background: "transparent" }, "aria-expanded": open, onClick: () => setClawhubPanelCollapsed(value => !value) },
+                h("span", { className: "dssm-upd-dot", "aria-hidden": true }),
+                h("span", { className: "dssm-upd-title" }, t("repo.catalog.installedPanel", { count: copies.length })),
+                h("span", { className: "dssm-upd-sub" }, t("repo.catalog.installedSub")),
+                h("span", { className: "dssm-upd-chev", "aria-hidden": true }, foldChevron(open))),
+              h(PrimitiveButton, { variant: "outline", size: "sm", disabled: busy || clawhubChecking, onClick: () => { void checkClawHubUpdates(); } }, clawhubChecking ? t("repo.catalog.checkingUpdates") : t("repo.catalog.checkUpdates"))),
+            open ? h("div", { className: "dssm-upd-body", role: "region", "aria-label": t("repo.catalog.installedPanel", { count: copies.length }) },
+              copies.map(copy => {
+                const key = catalogCopyKey(copy);
+                const checked = clawhubUpdateMap[key];
+                const curVer = checked ? checked.currentVersion : (copy.version ?? null);
+                const latestVer = checked?.latestVersion ?? null;
+                const versionText = (curVer ? "v" + curVer : t("repo.catalog.unknownVersion")) + (latestVer && latestVer !== curVer ? " → v" + latestVer : "");
+                const statusTag = checked
+                  ? checked.status === "update" ? h("span", { className: "dssm-upd-tag" }, t("repo.update"))
+                    : checked.status === "unknown" ? h("span", { className: "dssm-upd-tag" }, t("repo.catalog.unknownVersion"))
+                    : checked.status === "current" ? h("span", { className: "dssm-catalog-installed" }, t("repo.catalog.current"))
+                    : h("span", { className: "dssm-bulk-reason", title: checked.error }, t("repo.catalog.checkFailed") + (checked.error ? " · " + checked.error : ""))
+                  : copy.localModified ? h("span", { className: "dssm-bulk-reason" }, t("repo.catalog.localModifiedTag")) : null;
+                return h("div", { key, className: "dssm-upd-item" },
+                  h("span", { className: "dssm-upd-name" }, copy.name),
+                  h("span", { className: "dssm-upd-loc" }, catalogCopyName(copy)),
+                  h("span", { className: "dssm-repo-commit-badge" }, versionText),
+                  statusTag,
+                  h(PrimitiveButton, {
+                    variant: "outline",
+                    size: "sm",
+                    disabled: busy || clawhubChecking,
+                    "aria-label": [t("repo.review"), copy.name, catalogCopyName(copy)].join(" · "),
+                    onClick: () => { void openCatalogPreview(copy, false); },
+                  }, t("repo.review")),
+                  copy.canRollback ? h(PrimitiveButton, {
+                    variant: "outline",
+                    size: "sm",
+                    disabled: busy || clawhubChecking,
+                    "aria-label": [t("repo.rollback"), copy.name, catalogCopyName(copy)].join(" · "),
+                    onClick: () => { void openCatalogPreview(copy, true); },
+                  }, t("repo.rollback")) : null);
+              })) : null);
         }
         function renderCatalogActions(id: string, unknown: boolean, openDetail: () => void, openInstall: () => void) {
           const copies = catalogCopiesOf(id);
@@ -1916,9 +2093,17 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         function renderCatalogLocations(id: string) {
           const copies = catalogCopiesOf(id);
           if (!copies.length) return null;
-          return h("div", { className: "dssm-repo-copies" }, copies.map(copy => h("div", { className: "dssm-repo-copy", key: JSON.stringify([copy.id, copy.installedRoot, copy.installedWorkspace || ""]) },
-                      renderLocation(copy),
-                      copy.canUninstall ? rowIcon("repo.uninstall", () => openCatalogUninstall(copy), false, locationLabel(copy)) : null)));
+          return h("div", { className: "dssm-repo-copies" }, copies.map(copy => {
+            const isClawHub = copy.id.startsWith("clawhub:");
+            const checked = isClawHub ? clawhubUpdateMap[catalogCopyKey(copy)] : undefined;
+            return h("div", { className: "dssm-repo-copy", key: catalogCopyKey(copy) },
+              renderLocation(copy),
+              isClawHub && copy.version ? h("span", { className: "dssm-repo-commit-badge" }, "v" + copy.version) : null,
+              isClawHub && checked?.status === "update" ? h("span", { className: "dssm-upd-tag" }, t("repo.update")) : null,
+              isClawHub ? rowIcon("repo.review", () => openCatalogPreview(copy, false), false, locationLabel(copy)) : null,
+              isClawHub && copy.canRollback ? rowIcon("repo.rollback", () => openCatalogPreview(copy, true), false, locationLabel(copy)) : null,
+              copy.canUninstall ? rowIcon("repo.uninstall", () => openCatalogUninstall(copy), false, locationLabel(copy)) : null);
+          }));
         }
     const filteredCatalogItems = catalogItems.filter(item => {
       const installed = catalogInstalled(`clawhub:${item.owner}/${item.slug}`);
@@ -2030,7 +2215,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       subsourceToolbar,
       subsource === "github" ? h("p", { className: "dssm-desc" }, t("repo.hint")) : subsource === "clawhub" && !catalogQuery.trim() ? h("p", { className: "dssm-desc" }, t("repo.subsource.catalogNote")) : null,
       filtersRow,
-      subsource === "github" ? renderUpdatePanel() : null,
+      subsource === "github" ? renderUpdatePanel() : subsource === "clawhub" ? renderClawHubUpdatePanel() : null,
       bulkBar,
       catalogUnknownIds.length ? h("div", { className: "dssm-note", role: "status" }, t("repo.catalog.unknownHint")) : null,
       catalogWarnings.map(warning => h("div", { key: warning.id, className: "dssm-feedback dssm-error", role: "alert" }, warning.id + " · " + message(warning))),

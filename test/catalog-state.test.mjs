@@ -197,4 +197,136 @@ try {
     await manager.sources();
     assert.equal(await readFile(policyPath, "utf8"), policyBefore, "来源元数据读取不得改写任何启用策略");
   });
+  await test("ClawHub 版本持久化、预览、更新（含本地修改保护）与回滚闭环", async () => {
+    const manager = createRepositoryManager();
+    const id = "clawhub:acme/demo-hub";
+    const name = "demo-hub";
+    const v1 = "---\nname: demo-hub\ndescription: v1 desc\n---\n\nBody v1.\n";
+    const v2 = "---\nname: demo-hub\ndescription: v2 desc\n---\n\nBody v2.\n";
+    const pack = (md, version) => ({
+      name,
+      ...(version ? { version } : {}),
+      entries: [{ path: "SKILL.md", data: Buffer.from(md, "utf8").toString("base64") }],
+    });
+    const skillDir = join(process.env.DSH_HOME, "skills", name);
+    await manager.installCatalog(id, pack(v1, "1.0.0"), { root: "dsh" });
+
+    let listed = (await manager.list()).catalogCopies.find(c => c.id === id && c.installedRoot === "dsh");
+    assert.equal(listed?.version, "1.0.0", "安装后必须持久化并透出版本号");
+    assert.equal(listed?.canRollback, false, "首次安装尚无上一版备份");
+    assert.equal(listed?.localModified, false, "刚安装完不得误标本地修改");
+
+    // 预览 v2 更新
+    const preview = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v2, "2.0.0"));
+    assert.equal(preview.localModified, false);
+    assert.equal(preview.fromVersion, "1.0.0");
+    assert.equal(preview.toVersion, "2.0.0");
+    assert.deepEqual(preview.changes, [{ path: "SKILL.md", kind: "modified" }]);
+    assert.ok(typeof preview.token === "string" && preview.token.length > 0);
+
+    // 执行更新
+    const updated = await manager.updateCatalog({ id, name, root: "dsh", token: preview.token }, pack(v2, "2.0.0"));
+    assert.equal(updated.version, "2.0.0");
+    assert.equal(await readFile(join(skillDir, "SKILL.md"), "utf8"), v2);
+
+    listed = (await manager.list()).catalogCopies.find(c => c.id === id && c.installedRoot === "dsh");
+    assert.equal(listed?.version, "2.0.0");
+    assert.equal(listed?.canRollback, true, "更新后必须支持恢复上一版");
+
+    // 模拟本地修改：未传 overwrite 必须拒绝
+    const edited = v2 + "\n用户本地修改\n";
+    await writeFile(join(skillDir, "SKILL.md"), edited, "utf8");
+    const v3 = "---\nname: demo-hub\ndescription: v3 desc\n---\n\nBody v3.\n";
+    const modPreview = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v3, "3.0.0"));
+    assert.equal(modPreview.localModified, true, "磁盘被改后必须标出 localModified");
+    await assert.rejects(
+      manager.updateCatalog({ id, name, root: "dsh", token: modPreview.token }, pack(v3, "3.0.0")),
+      err => err.code === "error.repo.modified",
+      "存在本地修改且未确认覆盖时必须拒绝更新",
+    );
+    assert.equal(await readFile(join(skillDir, "SKILL.md"), "utf8"), edited, "拒绝后本地文件必须保持原样");
+
+    // token 过期保护
+    await assert.rejects(
+      manager.updateCatalog({ id, name, root: "dsh", token: "stale-token", overwrite: true }, pack(v3, "3.0.0")),
+      /重新预览/,
+    );
+
+    // 确认覆盖更新到 v3
+    await manager.updateCatalog({ id, name, root: "dsh", token: modPreview.token, overwrite: true }, pack(v3, "3.0.0"));
+    assert.equal(await readFile(join(skillDir, "SKILL.md"), "utf8"), v3);
+
+    // 改名技能必须拒绝更新
+    await assert.rejects(
+      manager.previewCatalogUpdate({ id, name, root: "dsh" }, {
+        name: "renamed-hub",
+        version: "4.0.0",
+        entries: [{ path: "SKILL.md", data: Buffer.from("---\nname: renamed-hub\ndescription: x\n---\n\nx\n", "utf8").toString("base64") }],
+      }),
+      /改名/,
+    );
+
+    // 预览并回滚到上一版（刚才被备份的 edited 版本，version 为 2.0.0）
+    const rbPreview = await manager.previewCatalogUpdate({ id, name, root: "dsh", rollback: true });
+    assert.equal(rbPreview.toVersion, "2.0.0");
+    assert.equal(rbPreview.rollback, true);
+    await manager.rollbackCatalog({ id, name, root: "dsh", token: rbPreview.token });
+    assert.equal(await readFile(join(skillDir, "SKILL.md"), "utf8"), edited, "回滚必须完整恢复上一版内容（含当时本地修改）");
+    listed = (await manager.list()).catalogCopies.find(c => c.id === id && c.installedRoot === "dsh");
+    assert.equal(listed?.version, "2.0.0");
+
+    // 清理
+    await rm(skillDir, { recursive: true, force: true });
+  });
+  await test("ClawHub 历史记录无 files 基线时强制要求确认，非法的 backup 字段会被状态校验拒绝", async () => {
+    const manager = createRepositoryManager();
+    const id = "clawhub:acme/legacy-hub";
+    const name = "legacy-hub";
+    const dir = join(process.env.DSH_HOME, "skills", name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), "---\nname: legacy-hub\ndescription: old\n---\n\nold\n", "utf8");
+    const data = await stored();
+    data.catalogInstalls = (data.catalogInstalls || []).filter(r => typeof r === "string" || r.id !== id);
+    data.catalogInstalls.push({ id, name, root: "dsh", complete: true });
+    await writeFile(statePath, JSON.stringify(data), "utf8");
+
+    const preview = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, {
+      name,
+      version: "1.1.0",
+      entries: [{ path: "SKILL.md", data: Buffer.from("---\nname: legacy-hub\ndescription: new\n---\n\nnew\n", "utf8").toString("base64") }],
+    });
+    assert.equal(preview.localModified, true, "无 files 基线的历史记录必须保守视为可能已修改");
+    assert.equal(preview.fromVersion, null);
+
+    // 注入非法 version 或 backup.key 时状态读取应拒绝
+    const badData = await stored();
+    badData.catalogInstalls.push({ id: "clawhub:acme/bad-ver", name: "bad-ver", root: "dsh", version: "../bad" });
+    await writeFile(statePath, JSON.stringify(badData), "utf8");
+    await assert.rejects(manager.list(), err => err.code === "error.repo.state");
+
+    const badBackupData = await stored();
+    badBackupData.catalogInstalls = badBackupData.catalogInstalls.filter(r => typeof r === "string" || r.id !== "clawhub:acme/bad-ver");
+    badBackupData.catalogInstalls.push({
+      id: "clawhub:acme/bad-bak",
+      name: "bad-bak",
+      root: "dsh",
+      backup: { key: "../bad-key", fingerprint: "0".repeat(64), files: [{ path: "SKILL.md", hash: "0".repeat(64) }] },
+    });
+    await writeFile(statePath, JSON.stringify(badBackupData), "utf8");
+    await assert.rejects(manager.list(), err => err.code === "error.repo.state");
+
+    const hyphenBackupData = structuredClone(data);
+    hyphenBackupData.catalogInstalls.push({
+      id: "clawhub:acme/hyphen-bak",
+      name: "hyphen-bak",
+      root: "dsh",
+      backup: { key: "-".repeat(36), fingerprint: "0".repeat(64), files: [{ path: "SKILL.md", hash: "0".repeat(64) }] },
+    });
+    await writeFile(statePath, JSON.stringify(hyphenBackupData), "utf8");
+    await assert.rejects(manager.list(), err => err.code === "error.repo.state");
+
+    // 还原并清理
+    await writeFile(statePath, JSON.stringify(data), "utf8");
+    await rm(dir, { recursive: true, force: true });
+  });
 } finally { await rm(sandbox, { recursive: true, force: true }); }

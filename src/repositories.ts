@@ -1,10 +1,10 @@
 import type { Archive, FileDigest, Repository, RepositoryInput, RepositorySkill, RepositoryState, InstallRecord, CatalogInstallRecord, SkillRequest, Log, CodedError, MutationOptions, SkillRoot, RepositoryRoot } from "./types.js";
 // 公开 GitHub 仓库目录：直连归档下载服务、固定内容快照安装，不执行仓库代码。
 import { promises as fs } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { managerHomePath, resolveWorkspaceTarget, repositoryDestinations, trashRootPath, listTrash, restoreTrash as restoreSkillTrash, permanentlyDeleteTrash, parseSkillDoc, importUploadedSkill, deleteSkill, isSafeDeleteFailure, setSkillEnabled, readManagerState, state, createWorkspaceIndex, type indexRegisteredWorkspaces } from "./core.js";
-import { createRepositoryUpdater, fileIndex, signature, readSkillTree, repositoryInstallRoot, recordInstallRoot, selectInstallRecord, isRepositoryRootKey } from "./repository-updates.js";
+import { managerHomePath, resolveWorkspaceTarget, repositoryDestinations, trashRootPath, listTrash, restoreTrash as restoreSkillTrash, permanentlyDeleteTrash, parseSkillDoc, importUploadedSkill, withStagedUpload, deleteSkill, isSafeDeleteFailure, setSkillEnabled, readManagerState, state, createWorkspaceIndex, renameWithRetry, type indexRegisteredWorkspaces } from "./core.js";
+import { createRepositoryUpdater, fileIndex, signature, readSkillTree, repositoryInstallRoot, recordInstallRoot, selectInstallRecord, isRepositoryRootKey, safeDirectory, changesBetween } from "./repository-updates.js";
 import { parseGitUrl, fetchGitRepository, probeGitRemote, abortedRepoFailure } from "./repository-git.js";
 import { githubSlugOf, type StarsSource } from "./repository-stars.js";
 import { estimateTokens, truncateCatalogDescription } from "./token-count.js";
@@ -13,6 +13,11 @@ const STATE_LIMIT = 16 << 20;
 const STATE_READ_LIMIT = 64 << 20;
 const STAR_RETRY_MS = 5 * 60_000;
 const STAR_CONCURRENCY = 3;
+const SAFE_CATALOG_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const STRICT_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function validCatalogVersion(value: unknown): value is string {
+  return typeof value === "string" && SAFE_CATALOG_VERSION.test(value) && !value.includes("..");
+}
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 function failure(message: string, code = "error.repo.invalid", params?: unknown) {
   return Object.assign(new Error(message), { code, statusCode: 400, ...(params && typeof params === "object" && !Array.isArray(params) ? { params } : {}) });
@@ -74,6 +79,18 @@ function validateStoredState(input: unknown): asserts input is RepositoryState {
           if (!Array.isArray(item.files) || !item.files.length || item.files.length > 1000) throw failure("目录安装摘要无效");
           for (const file of item.files) {
             if (!file || !/^[a-f0-9]{64}$/.test(file.hash)) throw failure("目录安装摘要无效");
+            safePath(file.path);
+          }
+        }
+        if (item.version !== undefined && !validCatalogVersion(item.version)) throw failure("目录安装版本无效");
+        if (item.backup !== undefined) {
+          const backup = item.backup;
+          if (!backup || typeof backup !== "object" || !STRICT_UUID.test(backup.key || "") || !/^[a-f0-9]{64}$/.test(backup.fingerprint || "") || !Array.isArray(backup.files) || !backup.files.length || backup.files.length > 1000) {
+            throw failure("目录安装备份记录无效");
+          }
+          if (backup.version !== undefined && !validCatalogVersion(backup.version)) throw failure("目录安装备份版本无效");
+          for (const file of backup.files) {
+            if (!file || !/^[a-f0-9]{64}$/.test(file.hash)) throw failure("目录安装备份摘要无效");
             safePath(file.path);
           }
         }
@@ -481,14 +498,24 @@ export function createRepositoryManager({
       } catch { /* Missing or unsafe installed copies must not be deleted. */ }
     }
     const activeCatalogIds: string[] = [];
-        const catalogCopies: { id: string; name: string; installedRoot: RepositoryRoot; installedWorkspace?: string; canUninstall: boolean }[] = [];
+        const catalogCopies: { id: string; name: string; installedRoot: RepositoryRoot; installedWorkspace?: string; canUninstall: boolean; version?: string; canRollback: boolean; localModified?: boolean }[] = [];
         for (const record of catalogRecords(data).filter(record => record.root && record.complete !== false && !record.trashId)) {
           try {
             const root = await resolveInstallRoot(record, registered, await indexedFor(record), presetRoots);
             const files = await readSkillTree(join(root.path, record.name));
             if (files["SKILL.md"]) {
               if (!activeCatalogIds.includes(record.id)) activeCatalogIds.push(record.id);
-              catalogCopies.push({ id: record.id, name: record.name, installedRoot: record.root || "dsh", ...(record.workspace !== undefined ? { installedWorkspace: record.workspace } : {}), canUninstall: true });
+              const localModified = record.files?.length ? signature(fileIndex(files)) !== signature(record.files) : undefined;
+              catalogCopies.push({
+                id: record.id,
+                name: record.name,
+                installedRoot: record.root || "dsh",
+                ...(record.workspace !== undefined ? { installedWorkspace: record.workspace } : {}),
+                canUninstall: true,
+                ...(record.version ? { version: record.version } : {}),
+                canRollback: !!record.backup,
+                ...(localModified !== undefined ? { localModified } : {}),
+              });
             }
           } catch { /* 缺失、未登记或不安全的位置不显示徽章，也不认领其他根的同名文件。 */ }
         }
@@ -555,6 +582,137 @@ export function createRepositoryManager({
   function catalogCopies(data: RepositoryState, root: SkillRoot, name: string) {
     const target = { root: root.scope === "project" ? "dsh" : root.key, workspace: root.projectRoot, name };
     return catalogRecords(data).filter(record => record.root && !record.trashId && locationKey(record) === locationKey(target));
+  }
+  async function selectCatalogRecord(data: RepositoryState, input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string }) {
+    const id = typeof input?.id === "string" ? input.id : "";
+    const name = typeof input?.name === "string" ? input.name : "";
+    if (!id.startsWith("clawhub:") || !name) throw failure("仅支持更新已安装的 ClawHub 技能");
+    const location = await catalogLocation(input);
+    const presetRoots = await fetchPresetRoots();
+    const root = await recordInstallRoot(location, requestIndex().registered, await indexedFor(location), presetRoots);
+    const targetKey = locationKey({ ...location, name });
+    const matches = catalogRecords(data).filter(record =>
+      record.id === id && record.root && record.complete !== false && !record.trashId && locationKey(record) === targetKey
+    );
+    if (matches.length !== 1) throw failure(matches.length ? "目录安装记录不唯一，请明确选择安装位置" : "未找到可更新的 ClawHub 安装记录");
+    return { record: matches[0], root, location };
+  }
+  async function prepareCatalog(
+    input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; rollback?: boolean },
+    pack: (import("./types.js").UploadInput & { version?: string }) | undefined,
+    includeArchive: boolean,
+  ) {
+    const data = await read();
+    const { record, root, location } = await selectCatalogRecord(data, input);
+    const target = join(root.path, record.name);
+    const currentEntries = await readSkillTree(target);
+    const current = fileIndex(currentEntries);
+    const rollback = input.rollback === true;
+    let entries: Archive | undefined;
+    let next: FileDigest[];
+    let toVersion: string | null = null;
+    if (rollback) {
+      const backup = record.backup;
+      if (!backup || !STRICT_UUID.test(backup.key || "") || !/^[a-f0-9]{64}$/.test(backup.fingerprint || "") || !Array.isArray(backup.files) || !backup.files.length) {
+        throw failure("没有有效的上一版备份");
+      }
+      const backupEntries = await readSkillTree(join(managerHomePath(), "repository-backups", backup.key));
+      next = fileIndex(backupEntries);
+      if (signature(next) !== backup.fingerprint) throw failure("备份内容已变化，拒绝回退");
+      if (includeArchive) entries = backupEntries;
+      toVersion = backup.version ?? null;
+    } else {
+      if (!pack) throw failure("缺少更新包内容", "error.catalog.response");
+      if (pack.version !== undefined && !validCatalogVersion(pack.version)) throw failure("目录技能版本号无效", "error.catalog.identity");
+      toVersion = pack.version ?? null;
+      const loaded = await withStagedUpload(pack, async (skillDir, skillName) => {
+        if (skillName !== record.name) throw failure("技能改名或标识不匹配时不能直接替换");
+        const stagedEntries = await readSkillTree(skillDir);
+        if (!stagedEntries["SKILL.md"]) throw failure("目录安装包缺少 SKILL.md", "error.catalog.response");
+        return { stagedEntries, nextFiles: fileIndex(stagedEntries) };
+      });
+      next = loaded.nextFiles;
+      if (includeArchive) entries = loaded.stagedEntries;
+    }
+    const localModified = record.files?.length ? signature(current) !== signature(record.files) : true;
+    const fromVersion = record.version ?? null;
+    const token = hash(JSON.stringify({
+      kind: "catalog",
+      id: record.id,
+      name: record.name,
+      root: location.root,
+      workspace: location.workspace ?? null,
+      fromVersion,
+      toVersion,
+      current,
+      next,
+      rollback,
+    }));
+    return { data, record, root, target, entries, next, current, token, fromVersion, toVersion, localModified, rollback, changes: changesBetween(current, next) };
+  }
+  async function replaceCatalog(
+    input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; token?: unknown; overwrite?: boolean; rollback?: boolean },
+    pack: (import("./types.js").UploadInput & { version?: string }) | undefined,
+    rollback: boolean,
+  ) {
+    const plan = await prepareCatalog({ ...input, rollback }, pack, true);
+    if (typeof input.token !== "string" || input.token !== plan.token) throw failure("文件或版本已变化，请重新预览");
+    if (plan.localModified && input.overwrite !== true) throw failure("存在本地修改，请确认备份后替换", "error.repo.modified");
+    const { data, record, target, entries } = plan;
+    const backupRoot = join(managerHomePath(), "repository-backups");
+    await fs.mkdir(backupRoot, { recursive: true });
+    await safeDirectory(backupRoot, true);
+    const key = randomUUID();
+    const backup = join(backupRoot, key);
+    const stage = join(backupRoot, randomUUID());
+    await fs.mkdir(stage);
+    const recordIndex = data.catalogInstalls?.indexOf(record) ?? -1;
+    let moved = false;
+    let replaced = false;
+    let recoveryFailed = false;
+    try {
+      for (const [relPath, bytes] of Object.entries(entries!)) {
+        safePath(relPath);
+        const file = join(stage, ...relPath.split("/"));
+        await fs.mkdir(dirname(file), { recursive: true });
+        await fs.writeFile(file, bytes, { flag: "wx" });
+      }
+      // 替换前复验本地文件未被并发编辑。
+      if (signature(fileIndex(await readSkillTree(target))) !== signature(plan.current)) throw failure("本地文件已变化，请重新预览");
+      const nextRecord: CatalogInstallRecord = {
+        ...record,
+        complete: true,
+        files: plan.next,
+        backup: {
+          key,
+          fingerprint: signature(plan.current),
+          ...(record.version ? { version: record.version } : {}),
+          files: plan.current,
+        },
+      };
+      if (plan.toVersion) nextRecord.version = plan.toVersion;
+      else delete nextRecord.version;
+      await renameWithRetry(target, backup); moved = true;
+      await renameWithRetry(stage, target); replaced = true;
+      if (recordIndex !== -1 && data.catalogInstalls) data.catalogInstalls[recordIndex] = nextRecord;
+      await write(data);
+    } catch (caught) {
+      const error = caught as CodedError;
+      if (recordIndex !== -1 && data.catalogInstalls) data.catalogInstalls[recordIndex] = record;
+      if (moved) {
+        try {
+          if (replaced) await renameWithRetry(target, stage);
+          await renameWithRetry(backup, target);
+        } catch {
+          recoveryFailed = true;
+          throw failure("自动恢复失败，原文件保留在备份目录，请勿重复操作", "error.repo.state");
+        }
+      }
+      throw error;
+    } finally {
+      if (!recoveryFailed) await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+    }
+    return { name: record.name, version: plan.toVersion };
   }
   async function restoreCatalogTrash(id: string, options: MutationOptions) {
       const metadata = (await listTrash()).find(item => item.id === id);
@@ -634,7 +792,7 @@ export function createRepositoryManager({
     startStarJobs();
   }
   return {
-    installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { root?: unknown; workspace?: string } = {}) => serialize(async () => {
+    installCatalog: (id: string, pack: import("./types.js").UploadInput & { version?: string }, target: { root?: unknown; workspace?: string } = {}) => serialize(async () => {
       const presetRoots = await fetchPresetRoots();
       const location = await catalogLocation(target);
       const root = await recordInstallRoot(location, requestIndex().registered, await indexedFor(location), presetRoots);
@@ -642,6 +800,7 @@ export function createRepositoryManager({
       const previousCatalog = data.catalogInstalls;
       let intent: CatalogInstallRecord | undefined;
       let reusedLegacy = false;
+      const version = validCatalogVersion(pack?.version) ? pack.version : undefined;
       // 下载或状态读写可能让出执行权；在实际写入前再次校验目标路径。
       await recordInstallRoot(location, requestIndex().registered, undefined, presetRoots);
       const imported = await importUploadedSkill(pack, log, {
@@ -658,7 +817,7 @@ export function createRepositoryManager({
             if (signature(local) !== signature(files)) throw failure("旧安装内容与目录包不一致，不会覆盖或猜测身份", "error.repo.conflict");
             reusedLegacy = true;
           }
-          intent = { id, name: candidate.name, ...location, complete: false, files };
+          intent = { id, name: candidate.name, ...location, complete: false, files, ...(version ? { version } : {}) };
           data.catalogInstalls = (data.catalogInstalls || []).filter(record => typeof record === "string" ? record !== id :
             record.trashId || (record.root ? locationKey(record) !== locationKey(intent!) : record.id !== id));
           data.catalogInstalls.push(intent);
@@ -682,8 +841,29 @@ export function createRepositoryManager({
       intent.complete = true;
       try { await write(data); }
       catch { throw Object.assign(failure("技能文件已安装但身份未确认；恢复磁盘写入后重新打开发现页", "error.repo.installState"), { statusCode: 500 }); }
-      return { name: intent.name, root: root.path };
+      return { name: intent.name, root: root.path, ...(version ? { version } : {}) };
     }),
+    previewCatalogUpdate: (
+      input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; rollback?: boolean },
+      pack?: import("./types.js").UploadInput & { version?: string },
+    ) => serialize(async () => {
+      const plan = await prepareCatalog(input, pack, false);
+      return {
+        token: plan.token,
+        fromVersion: plan.fromVersion,
+        toVersion: plan.toVersion,
+        localModified: plan.localModified,
+        changes: plan.changes,
+        rollback: plan.rollback,
+      };
+    }),
+    updateCatalog: (
+      input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; token?: unknown; overwrite?: boolean },
+      pack: import("./types.js").UploadInput & { version?: string },
+    ) => serialize(() => replaceCatalog(input, pack, false)),
+    rollbackCatalog: (
+      input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; token?: unknown; overwrite?: boolean },
+    ) => serialize(() => replaceCatalog({ ...input, rollback: true }, undefined, true)),
     list: () => serialize(list),
     // 仅查询已有星标，不触发出站请求或重新扫描安装目录。
     stars: () => serialize(async () => {

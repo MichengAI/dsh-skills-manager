@@ -2,19 +2,20 @@ import { parseSkillDoc } from "./core.js";
 import { estimateTokens, truncateCatalogDescription } from "./token-count.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SAFE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const SAFE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/;
 const MAX_TEXT_BYTES = 1 << 20;
 const MAX_ARCHIVE_BYTES = 32 << 20;
 const MAX_FILES = 1000;
 
-type CatalogRequest = { catalog?: unknown; owner?: unknown; slug?: unknown; source?: unknown; skillId?: unknown };
+type CatalogRequest = { catalog?: unknown; owner?: unknown; slug?: unknown; source?: unknown; skillId?: unknown; version?: unknown };
 
 export type CatalogIdentity =
   | { catalog: "clawhub"; owner: string; slug: string }
   | { catalog: "skillsh"; source: string; skillId: string };
 
 export type CatalogDetail = { name: string; description: string; body: string; origin: string; descriptionTokens: number; bodyTokens: number };
-export type CatalogPackage = { name: string; zip?: string; entries?: { path: string; data: string }[] };
+export type CatalogPackage = { name: string; version?: string; zip?: string; entries?: { path: string; data: string }[] };
 
 type FetchLike = typeof fetch;
 
@@ -34,19 +35,30 @@ function skillshParts(input: { source?: unknown; skillId?: unknown }) {
   return { owner: owner!, repo: repo!, skillId, source };
 }
 
+function catalogVersion(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !SAFE_VERSION.test(value) || value.includes("..")) {
+    throw catalogError("目录技能版本号无效", 400, "error.catalog.identity");
+  }
+  return value;
+}
+
 /** 只构造两个目录的固定官方地址，调用方不能传入 URL。 */
 export function catalogUrls(input: CatalogRequest) {
   if (!input || input.catalog === "clawhub") {
     const owner = identifier(input?.owner);
     const slug = identifier(input?.slug);
     if (input?.catalog !== "clawhub" || !owner || !slug) throw catalogError("目录技能标识无效", 400, "error.catalog.identity");
+    const version = catalogVersion(input?.version);
     const detail = new URL(`https://clawhub.ai/api/v1/skills/${encodeURIComponent(slug)}/file`);
     detail.searchParams.set("path", "SKILL.md");
     detail.searchParams.set("owner", owner);
+    if (version) detail.searchParams.set("version", version);
     const download = new URL("https://clawhub.ai/api/v1/download");
     download.searchParams.set("slug", slug);
     download.searchParams.set("owner", owner);
-    return { detail: detail.toString(), download: download.toString(), origin: `${owner}/${slug}` };
+    if (version) download.searchParams.set("version", version);
+    return { detail: detail.toString(), download: download.toString(), origin: `${owner}/${slug}`, ...(version ? { version } : {}) };
   }
   if (input.catalog === "skillsh") {
     const parts = skillshParts(input);
@@ -154,11 +166,27 @@ async function fetchFixed(url: string, fetchImpl: FetchLike, accept: string, sig
   return response;
 }
 
+function isJsonHandoff(contentType: string, bytes: Uint8Array): boolean {
+  if (contentType.toLowerCase().includes("json")) return true;
+  let offset = 0;
+  // 跳过可选 UTF-8 BOM（0xEF 0xBB 0xBF）与 ASCII 前导空白。
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) offset = 3;
+  while (offset < bytes.length && (bytes[offset] === 0x20 || bytes[offset] === 0x09 || bytes[offset] === 0x0a || bytes[offset] === 0x0d)) {
+    offset++;
+  }
+  return offset < bytes.length && bytes[offset] === 0x7b;
+}
+
 export async function readCatalogSkill(input: CatalogRequest, fetchImpl: FetchLike = fetch, signal?: AbortSignal): Promise<CatalogDetail> {
   const urls = catalogUrls(input);
   if (input.catalog === "clawhub") {
     const response = await fetchFixed(urls.detail, fetchImpl, "text/markdown, text/plain", signal);
-    const markdown = new TextDecoder().decode(await readBounded(response, MAX_TEXT_BYTES, signal));
+    const contentType = String(response.headers.get("content-type") || "");
+    const raw = await readBounded(response, MAX_TEXT_BYTES, signal);
+    if (isJsonHandoff(contentType, raw)) {
+      throw catalogError("该技能为外部 GitHub 分发，暂不支持市场包在线更新", 409, "error.catalog.handoff");
+    }
+    const markdown = new TextDecoder().decode(raw);
     const parsed = skillDocSummary(markdown);
     if (!parsed.name || !parsed.description) throw catalogError("目录技能说明无效", 502, "error.catalog.response");
     return { name: parsed.name, description: parsed.description, body: parsed.body, descriptionTokens: parsed.descriptionTokens, bodyTokens: parsed.bodyTokens, origin: urls.origin };
@@ -176,9 +204,14 @@ export async function loadCatalogPackage(input: CatalogRequest, fetchImpl: Fetch
   const urls = catalogUrls(input);
   if (input.catalog === "clawhub") {
     const response = await fetchFixed(urls.download, fetchImpl, "application/zip", signal);
+    const contentType = String(response.headers.get("content-type") || "");
     const bytes = await readBounded(response, MAX_ARCHIVE_BYTES, signal);
+    // ClawHub 对 GitHub 托管技能可能返回 JSON handoff 描述符而非 ZIP 字节。
+    if (isJsonHandoff(contentType, bytes)) {
+      throw catalogError("该技能为外部 GitHub 分发，暂不支持市场包在线更新", 409, "error.catalog.handoff");
+    }
     const detail = await readCatalogSkill(input, fetchImpl, signal);
-    return { name: detail.name, zip: Buffer.from(bytes).toString("base64") };
+    return { name: detail.name, zip: Buffer.from(bytes).toString("base64"), ...(urls.version ? { version: urls.version } : {}) };
   }
   const response = await fetchFixed(urls.download, fetchImpl, "application/json", signal);
   const payload = parseFilesJson(await readBounded(response, MAX_ARCHIVE_BYTES, signal));

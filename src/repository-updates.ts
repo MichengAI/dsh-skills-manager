@@ -68,10 +68,10 @@ export async function selectInstallRecord(records: InstallRecord[], input: Skill
 export const fileIndex = (entries: Archive) => Object.entries(entries!).map(([path, bytes]) => ({ path, hash: hash(bytes) })).sort((a, b) => a.path.localeCompare(b.path, "en"));
 export const signature = (files: FileDigest[]) => hash(JSON.stringify([...files].map(({ path, hash }) => ({ path, hash })).sort((a, b) => a.path.localeCompare(b.path, "en"))));
 function failure(message: string, code = "error.repo.invalid") { return Object.assign(new Error(message), { code, statusCode: 400 }); }
-function safePath(path: string) {
+export function safePath(path: string) {
   if (typeof path !== "string" || !path || path.length > 512 || path.split("/").length > 64 || path.split("/").some(p => !p || p === "." || p === ".." || /[\\:<>"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) throw failure("技能文件路径无效");
 }
-async function safeDirectory(root: string, allowLeafSymlink = false) {
+export async function safeDirectory(root: string, allowLeafSymlink = false) {
   for (let p = root; ; p = dirname(p)) {
     let info;
     if (p === root && !allowLeafSymlink) {
@@ -110,7 +110,7 @@ export async function readSkillTree(root: string) {
   }
   await walk(root); return result;
 }
-function changesBetween(before: FileDigest[], after: FileDigest[]) {
+export function changesBetween(before: FileDigest[], after: FileDigest[]) {
   const a = new Map(before.map(f => [f.path, f.hash])), b = new Map(after.map(f => [f.path, f.hash]));
   return [...new Set([...a.keys(), ...b.keys()])].sort().filter(p => a.get(p) !== b.get(p)).map(path => ({ path, kind: !a.has(path) ? "added" : !b.has(path) ? "removed" : "modified" }));
 }

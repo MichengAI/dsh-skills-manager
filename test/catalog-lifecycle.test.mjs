@@ -6,6 +6,7 @@ import { promises as fileSystem } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { zipSync, strToU8 } from "fflate";
 import { createTestFetchBridge } from "./fixtures/test-fetch-server.mjs";
 
 const sandbox = await mkdtemp(join(process.env.TMPDIR || tmpdir(), "dssm-catalog-lifecycle-"));
@@ -19,8 +20,45 @@ const nativeFetch = globalThis.fetch;
 let installedName = "actual-name";
 let releaseDownload, downloadStarted;
 let holdDownload = false;
+const clawhubSkills = new Map();
+let clawhubMetaCalls = 0;
 globalThis.fetch = async (url, options) => {
-  if (!String(url).startsWith("https://skills.sh/api/download/")) return nativeFetch(url, options);
+  const urlStr = String(url);
+  if (urlStr.startsWith("https://clawhub.ai/api/v1/")) {
+    const u = new URL(urlStr);
+    const owner = u.searchParams.get("owner") || "";
+    const versionParam = u.searchParams.get("version") || "";
+    const slugMatch = u.pathname.match(/^\/api\/v1\/skills\/([^/]+)(\/file)?$/);
+    if (slugMatch) {
+      const slug = decodeURIComponent(slugMatch[1]);
+      const entry = clawhubSkills.get(`${owner}/${slug}`);
+      if (!entry) return new Response("not found", { status: 404 });
+      if (entry.fail) return new Response("boom", { status: 502 });
+      if (slugMatch[2] === "/file") {
+        const ver = versionParam || entry.latest;
+        const body = entry.versions[ver];
+        if (!body) return new Response("missing version", { status: 404 });
+        return new Response(body, { status: 200, headers: { "content-type": "text/markdown" } });
+      }
+      clawhubMetaCalls++;
+      return Response.json({ owner: { handle: owner }, skill: { slug }, latestVersion: { version: entry.latest, ...(entry.changelog !== undefined ? { changelog: entry.changelog } : {}) } });
+    }
+    if (u.pathname === "/api/v1/download") {
+      const slug = u.searchParams.get("slug") || "";
+      const entry = clawhubSkills.get(`${owner}/${slug}`);
+      if (!entry) return new Response("not found", { status: 404 });
+      if (entry.handoff) {
+        return Response.json({ sourceRef: "public-github", repo: "a/b", commit: "1".repeat(40), path: "s", archiveUrl: "https://example.com/a.zip" });
+      }
+      const ver = versionParam || entry.latest;
+      const body = entry.versions[ver];
+      if (!body) return new Response("missing version", { status: 404 });
+      const zip = zipSync({ "SKILL.md": strToU8(body) });
+      return new Response(zip, { status: 200, headers: { "content-type": "application/zip" } });
+    }
+    return new Response("unknown clawhub path", { status: 404 });
+  }
+  if (!urlStr.startsWith("https://skills.sh/api/download/")) return nativeFetch(url, options);
   if (holdDownload) {
     downloadStarted?.();
     await new Promise(resolve => { releaseDownload = resolve; });
@@ -283,6 +321,126 @@ try {
       await writeFile(path, JSON.stringify(original), "utf8");
       await writeFile(policyPath, originalPolicy, "utf8");
     }
+  });
+  await test("ClawHub 路由端到端：安装记录版本、检查更新、预览差异、本地修改保护、handoff 拦截与回滚", async () => {
+    const v1 = "---\nname: hub-route-demo\ndescription: v1\n---\n\nbody v1\n";
+    const v2 = "---\nname: hub-route-demo\ndescription: v2\n---\n\nbody v2\n";
+    const v3 = "---\nname: hub-route-demo\ndescription: v3\n---\n\nbody v3\n";
+    clawhubSkills.set("acme/hub-route-demo", { latest: "1.0.0", changelog: "initial", versions: { "1.0.0": v1, "2.0.0": v2, "3.0.0": v3 } });
+    clawhubSkills.set("acme/hub-route-broken", { latest: "1.0.0", fail: true, versions: { "1.0.0": "---\nname: hub-route-broken\ndescription: b\n---\n\nb\n" } });
+    const installed = await post("/catalog/install", { catalog: "clawhub", owner: "acme", slug: "hub-route-demo", root: "dsh" });
+    assert.equal(installed.status, 200);
+    assert.equal(installed.data.version, "1.0.0", "ClawHub 首次安装应自动记录最新版本");
+
+    // 注入一条旧记录（无 version 与 files）和一条故障记录
+    const curState = await stored();
+    const brokenDir = join(process.env.DSH_HOME, "skills", "hub-route-broken");
+    await mkdir(brokenDir, { recursive: true });
+    await writeFile(join(brokenDir, "SKILL.md"), "---\nname: hub-route-broken\ndescription: b\n---\n\nb\n", "utf8");
+    curState.catalogInstalls.push({ id: "clawhub:acme/hub-route-broken", name: "hub-route-broken", root: "dsh", complete: true });
+    await writeFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), JSON.stringify(curState), "utf8");
+
+    // 升级远端至 2.0.0 并检查更新
+    clawhubSkills.get("acme/hub-route-demo").latest = "2.0.0";
+    clawhubSkills.get("acme/hub-route-demo").changelog = "bugfix release";
+    const checked = await post("/catalog/check-updates", {});
+    assert.equal(checked.status, 200);
+    const demoItem = checked.data.items.find(i => i.id === "clawhub:acme/hub-route-demo");
+    const brokenItem = checked.data.items.find(i => i.id === "clawhub:acme/hub-route-broken");
+    assert.equal(demoItem?.status, "update");
+    assert.equal(demoItem?.currentVersion, "1.0.0");
+    assert.equal(demoItem?.latestVersion, "2.0.0");
+    assert.equal(demoItem?.changelog, "bugfix release");
+    assert.equal(brokenItem?.status, "error", "单项失败不应阻断检查结果");
+
+    // 非法 id 参数应 400 拒绝
+    assert.equal((await post("/catalog/check-updates", { id: "skillsh:a/b" })).status, 400);
+
+    // 预览更新到 2.0.0
+    const preview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", version: "2.0.0" });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.fromVersion, "1.0.0");
+    assert.equal(preview.data.toVersion, "2.0.0");
+    assert.equal(preview.data.localModified, false);
+    assert.equal(preview.data.changelog, "bugfix release");
+
+    // 执行更新
+    const updated = await post("/catalog/update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", version: "2.0.0", token: preview.data.token });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.data.version, "2.0.0");
+    const skillFile = join(process.env.DSH_HOME, "skills", "hub-route-demo", "SKILL.md");
+    assert.equal(await readFile(skillFile, "utf8"), v2);
+
+    // 本地修改后未确认 overwrite 应 400 error.repo.modified 拒绝
+    await writeFile(skillFile, v2 + "\nlocal edit\n", "utf8");
+    clawhubSkills.get("acme/hub-route-demo").latest = "3.0.0";
+    clawhubSkills.get("acme/hub-route-demo").changelog = "release notes for 3.0.0";
+    // 显式指定旧版本 2.0.0 时不得混入 3.0.0 的 changelog
+    clawhubMetaCalls = 0;
+    const mismatchPreview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", version: "2.0.0" });
+    assert.equal(mismatchPreview.status, 200);
+    assert.equal(mismatchPreview.data.changelog, undefined, "显式版本与远端最新版不同时不得混用新版 changelog");
+    assert.equal(clawhubMetaCalls, 1);
+    // 未传版本且无 changelog 时仅请求 1 次元数据接口
+    clawhubSkills.get("acme/hub-route-demo").changelog = undefined;
+    clawhubMetaCalls = 0;
+    const noLogPreview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh" });
+    assert.equal(noLogPreview.status, 200);
+    assert.equal(noLogPreview.data.changelog, undefined);
+    assert.equal(clawhubMetaCalls, 1, "无 changelog 时不得重复请求元数据接口");
+    const modPreview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", version: "3.0.0" });
+    assert.equal(modPreview.status, 200);
+    assert.equal(modPreview.data.localModified, true);
+    const rejected = await post("/catalog/update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", version: "3.0.0", token: modPreview.data.token });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.code, "error.repo.modified");
+
+    // handoff JSON 返回 409 error.catalog.handoff
+    clawhubSkills.get("acme/hub-route-demo").handoff = true;
+    const handoffPreview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", version: "3.0.0" });
+    assert.equal(handoffPreview.status, 409);
+    assert.equal(handoffPreview.code, "error.catalog.handoff");
+    clawhubSkills.get("acme/hub-route-demo").handoff = false;
+
+    // 回滚到 1.0.0：当前磁盘仍有本地修改，未传 overwrite 应先拒绝，确认后完整恢复 1.0.0
+    const rbPreview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", rollback: true });
+    assert.equal(rbPreview.status, 200);
+    assert.equal(rbPreview.data.toVersion, "1.0.0");
+    assert.equal(rbPreview.data.rollback, true);
+    assert.equal(rbPreview.data.localModified, true);
+    const rbRejected = await post("/catalog/rollback", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", token: rbPreview.data.token });
+    assert.equal(rbRejected.status, 400);
+    assert.equal(rbRejected.code, "error.repo.modified");
+    const rolled = await post("/catalog/rollback", { id: "clawhub:acme/hub-route-demo", name: "hub-route-demo", root: "dsh", token: rbPreview.data.token, overwrite: true });
+    assert.equal(rolled.status, 200);
+    assert.equal(rolled.data.version, "1.0.0");
+    assert.equal(await readFile(skillFile, "utf8"), v1);
+
+    // 超过 50 个唯一 ClawHub 技能应返回 400 error.catalog.tooMany
+    const before51 = await stored();
+    const createdDirs = [];
+    try {
+      const injected = structuredClone(before51);
+      for (let i = 0; i < 51; i++) {
+        const name = `hub-cap-${i}`;
+        const d = join(process.env.DSH_HOME, "skills", name);
+        await mkdir(d, { recursive: true });
+        await writeFile(join(d, "SKILL.md"), `---\nname: ${name}\ndescription: cap\n---\n\ncap\n`, "utf8");
+        createdDirs.push(d);
+        injected.catalogInstalls.push({ id: `clawhub:acme/${name}`, name, root: "dsh", complete: true });
+      }
+      await writeFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), JSON.stringify(injected), "utf8");
+      const tooMany = await post("/catalog/check-updates", {});
+      assert.equal(tooMany.status, 400);
+      assert.equal(tooMany.code, "error.catalog.tooMany");
+    } finally {
+      await writeFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), JSON.stringify(before51), "utf8");
+      for (const d of createdDirs) await rm(d, { recursive: true, force: true });
+    }
+
+    // 清理
+    await rm(join(process.env.DSH_HOME, "skills", "hub-route-demo"), { recursive: true, force: true });
+    await rm(brokenDir, { recursive: true, force: true });
   });
 } finally {
   globalThis.fetch = nativeFetch;

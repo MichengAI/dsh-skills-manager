@@ -12,7 +12,30 @@ export type Detail = Success<Awaited<ReturnType<typeof skillDetail>>>;
 export type TrashItem = Awaited<ReturnType<typeof listTrash>>[number];
 type Manager = ReturnType<typeof createRepositoryManager>;
 export type RepositoryRoutes = {
-    [K in keyof Manager as K extends 'sources' | 'list' | 'restoreTrash' | 'rememberCatalogInstall' | 'forgetCatalogInstall' | 'installCatalog' | 'trashSkill' | 'permanentlyDeleteTrash' ? never : `/repositories/${K}`]: Awaited<ReturnType<Manager[K]>>;
+    [K in keyof Manager as K extends 'sources' | 'list' | 'restoreTrash' | 'rememberCatalogInstall' | 'forgetCatalogInstall' | 'installCatalog' | 'previewCatalogUpdate' | 'updateCatalog' | 'rollbackCatalog' | 'trashSkill' | 'permanentlyDeleteTrash' ? never : `/repositories/${K}`]: Awaited<ReturnType<Manager[K]>>;
+};
+export type ClawHubUpdateItem = {
+    id: string;
+    name: string;
+    installedRoot: import('./types.js').RepositoryRoot;
+    installedWorkspace?: string;
+    currentVersion: string | null;
+    latestVersion: string | null;
+    changelog?: string;
+    localModified?: boolean;
+    canRollback: boolean;
+    status: 'update' | 'current' | 'unknown' | 'error';
+    error?: string;
+    code?: string;
+};
+export type ClawHubPreviewResult = {
+    token: string;
+    fromVersion: string | null;
+    toVersion: string | null;
+    localModified: boolean;
+    changes: { path: string; kind: string }[];
+    rollback: boolean;
+    changelog?: string;
 };
 type SkillsShSearchPath = `/skills-sh/search?q=${string}`;
 type SkillsShSearchResult = { skills: { id: string; source: string; skillId: string; name: string; installs?: number }[] };
@@ -23,7 +46,11 @@ export type ApiRoutes = RepositoryRoutes & Record<SkillsShSearchPath, SkillsShSe
     '/workspace-skills': Success<Awaited<ReturnType<typeof workspaceSkills>>>;
     '/import': ImportResult;
     '/catalog/detail': { name: string; description: string; body: string; origin: string; descriptionTokens?: number; bodyTokens?: number };
-    '/catalog/install': { name: string; root: string };
+    '/catalog/install': { name: string; root: string; version?: string };
+    '/catalog/check-updates': { items: ClawHubUpdateItem[] };
+    '/catalog/preview-update': ClawHubPreviewResult;
+    '/catalog/update': { name: string; version: string | null };
+    '/catalog/rollback': { name: string; version: string | null };
     '/detail': Detail;
     '/root-path': { ok: true; root: { key: string; path: string; defaultPath?: string } };
     '/custom-source-add': Success<Awaited<ReturnType<typeof addCustomSources>>>;

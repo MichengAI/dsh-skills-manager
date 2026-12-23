@@ -1,11 +1,21 @@
 export type ClawHubListOptions = { limit?: unknown; cursor?: unknown; sort?: unknown };
 export type ClawHubStats = { downloads?: number; installs?: number; stars?: number };
-export type ClawHubItem = { ownerHandle: string; slug: string; displayName: string; summary: string; stats?: ClawHubStats };
+export type ClawHubItem = { ownerHandle: string; slug: string; displayName: string; summary: string; version?: string; stats?: ClawHubStats };
 export type ClawHubPage = { items: ClawHubItem[]; nextCursor: string | null };
 
 export type ClawHubSearchOptions = { limit?: unknown };
 export type ClawHubSearchItem = ClawHubItem & { source: "clawhub"; id?: string; downloads?: number };
 export type ClawHubSearchResponse = { results: ClawHubSearchItem[] };
+export type ClawHubLatestVersion = { owner: string; slug: string; version: string; changelog?: string };
+
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SAFE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
+export function parseClawHubVersion(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text && SAFE_VERSION.test(text) && !text.includes("..") ? text : undefined;
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -20,12 +30,13 @@ function skillItem(value: unknown): ClawHubItem | undefined {
   if (!candidate) return undefined;
   const owner = candidate.ownerHandle ?? record(candidate.owner)?.handle;
   const slug = candidate.slug;
-  const identifier = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-  if (typeof owner !== "string" || !identifier.test(owner) || typeof slug !== "string" || !identifier.test(slug)) return undefined;
+  if (typeof owner !== "string" || !IDENTIFIER.test(owner) || typeof slug !== "string" || !IDENTIFIER.test(slug)) return undefined;
+  const version = parseClawHubVersion(record(candidate.latestVersion)?.version) ?? parseClawHubVersion(record(candidate.tags)?.latest);
   const item: ClawHubItem = {
     ownerHandle: owner, slug,
     displayName: typeof candidate.displayName === "string" && candidate.displayName && candidate.displayName.length <= 256 ? candidate.displayName : slug,
     summary: typeof candidate.summary === "string" && candidate.summary.length <= 8192 ? candidate.summary : "",
+    ...(version ? { version } : {}),
   };
   const stats = record(candidate.stats) ?? record(record(record(candidate.native)?.skill)?.stats);
   if (stats) {
@@ -68,11 +79,26 @@ function catalogError(message: string, statusCode: number, code: string) {
   return Object.assign(new Error(message), { statusCode, code });
 }
 
-async function fetchJson(url: URL, fetchImpl: typeof fetch) {
+async function fetchJson(url: URL, fetchImpl: typeof fetch, signal?: AbortSignal) {
   let response: Response;
+  const timeoutSignal = AbortSignal.timeout(10_000);
+  let combinedSignal: AbortSignal = timeoutSignal;
+  if (signal) {
+    if (typeof AbortSignal.any === "function") {
+      combinedSignal = AbortSignal.any([timeoutSignal, signal]);
+    } else {
+      const controller = new AbortController();
+      signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+      timeoutSignal.addEventListener("abort", () => controller.abort(timeoutSignal.reason), { once: true });
+      combinedSignal = controller.signal;
+    }
+  }
   try {
-    response = await fetchImpl(url, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(10_000) });
-  } catch {
+    response = await fetchImpl(url, { headers: { accept: "application/json" }, redirect: "error", signal: combinedSignal });
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === "AbortError" && !timeoutSignal.aborted)) {
+      throw catalogError("目录技能请求已取消", 499, "error.catalog.cancelled");
+    }
     throw catalogError("ClawHub 服务暂时不可用", 502, "error.catalog.upstream");
   }
   if (!response.ok) throw catalogError("ClawHub 服务暂时不可用", 502, "error.catalog.upstream");
@@ -97,6 +123,9 @@ async function fetchJson(url: URL, fetchImpl: typeof fetch) {
       }
     } catch (error) {
       await reader.cancel().catch(() => undefined);
+      if (signal?.aborted) {
+        throw catalogError("目录技能请求已取消", 499, "error.catalog.cancelled");
+      }
       if (error instanceof Error && "code" in error && error.code === "error.catalog.response" && "statusCode" in error && error.statusCode === 502) throw error;
       throw catalogError("ClawHub 响应无效或过大", 502, "error.catalog.response");
     } finally { reader.releaseLock(); }
@@ -139,4 +168,25 @@ export async function listClawHub(options: ClawHubListOptions = {}, fetchImpl: t
     if (items.length >= limit) break;
   }
   return { items, nextCursor: typeof nextCursor === "string" && nextCursor ? nextCursor : null };
+}
+
+/** 固定官方技能详情端点，仅查询最新版本号并强校验 owner 归属。 */
+export async function readClawHubLatestVersion(input: { owner?: unknown; slug?: unknown }, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<ClawHubLatestVersion> {
+  if (signal?.aborted) throw catalogError("目录技能请求已取消", 499, "error.catalog.cancelled");
+  const owner = typeof input?.owner === "string" && IDENTIFIER.test(input.owner) ? input.owner : undefined;
+  const slug = typeof input?.slug === "string" && IDENTIFIER.test(input.slug) ? input.slug : undefined;
+  if (!owner || !slug) throw catalogError("目录技能标识无效", 400, "error.catalog.identity");
+  const url = new URL(`https://clawhub.ai/api/v1/skills/${encodeURIComponent(slug)}`);
+  url.searchParams.set("owner", owner);
+  const payload = await fetchJson(url, fetchImpl, signal);
+  const responseOwner = record(payload.owner)?.handle;
+  if (typeof responseOwner === "string" && responseOwner !== owner) {
+    throw catalogError("ClawHub 返回的技能作者与请求不一致", 502, "error.catalog.response");
+  }
+  const latestObj = record(payload.latestVersion);
+  const version = parseClawHubVersion(latestObj?.version) ?? parseClawHubVersion(record(record(payload.skill)?.tags)?.latest);
+  if (!version) throw catalogError("ClawHub 未返回有效版本号", 502, "error.catalog.response");
+  const rawChangelog = typeof latestObj?.changelog === "string" ? latestObj.changelog.trim() : "";
+  const changelog = rawChangelog ? rawChangelog.slice(0, 4096) : undefined;
+  return { owner, slug, version, ...(changelog ? { changelog } : {}) };
 }

@@ -272,6 +272,15 @@ export interface CatalogInstallRecord {
     /** 文件落盘前记录精确摘要，确认失败后只恢复完全匹配的副本。 */
     complete?: boolean;
     files?: FileDigest[];
+    /** 市场安装时记录的版本号（如 ClawHub 的 latestVersion.version）；缺省时不猜测。 */
+    version?: string;
+    /** 更新/回滚前完整备份，供恢复上一版使用。 */
+    backup?: {
+        key: string;
+        fingerprint: string;
+        version?: string;
+        files: FileDigest[];
+    };
 }
 export interface RepositoryState {
     version: number;

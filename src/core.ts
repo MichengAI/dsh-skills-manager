@@ -4884,6 +4884,24 @@ async function prepareUploadedSource(sessionRoot: string, input: UploadInput) {
   return batchRoot;
 }
 
+/** 在 manager 私有临时目录复用安全解压链路，回调返回后自动清理暂存目录。 */
+export async function withStagedUpload<T>(input: UploadInput, handler: (skillDir: string, skillName: string) => Promise<T>): Promise<T> {
+  const uploadHome = join(managerHomePath(), "uploads");
+  const sessionRoot = join(uploadHome, `.upload-${randomUUID()}`);
+  try {
+    await fs.mkdir(sessionRoot, { recursive: true });
+    const batchRoot = await prepareUploadedSource(sessionRoot, input || {});
+    const entries = (await fs.readdir(batchRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+    if (entries.length !== 1) throw codedError("目录更新包必须是单个完整技能目录", "error.repo.conflict");
+    const skillName = entries[0].name;
+    return await handler(join(batchRoot, skillName), skillName);
+  } finally {
+    await fs
+      .rm(sessionRoot, { recursive: true, force: true })
+      .catch(() => undefined);
+  }
+}
+
 /**
  * 接收浏览器读取后的内容，在 manager 私有目录暂存并复用现有原子导入链路。
  * input: { name, entries:[{path,data(base64)}] } 或 { name, zip:base64 }。

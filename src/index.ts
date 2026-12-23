@@ -50,9 +50,16 @@ import { createRepositoryManager } from "./repositories.js";
 import { fetchGitHubStars, githubSlugOf } from "./repository-stars.js";
 import { installationSourceKey } from "./repository-updates.js";
 import { attachProvenance } from "./provenance.js";
-import { listClawHub, searchClawHub } from "./clawhub-catalog.js";
+import { listClawHub, searchClawHub, readClawHubLatestVersion, parseClawHubVersion } from "./clawhub-catalog.js";
 import { searchSkillsSh } from "./skills-sh-catalog.js";
 import { loadCatalogPackage, readCatalogSkill } from "./catalog-skill.js";
+
+const CLAW_HUB_ID = /^clawhub:([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
+function parseClawHubCatalogId(value: unknown): { owner: string; slug: string } | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = CLAW_HUB_ID.exec(value);
+  return match ? { owner: match[1], slug: match[2] } : undefined;
+}
 
 const name = "skills-manager";
 const inject = ["skills", "tools", "sessions"];
@@ -787,7 +794,17 @@ function apply(ctx: HostContext, config?: PluginConfig) {
         if (b.workspace !== undefined && b.root !== undefined && b.root !== "dsh") throw Object.assign(new Error("工作区只能安装到项目 DSH skills"), { statusCode: 400, code: "error.repo.invalid" });
         const target = await workspaceTarget(b);
         if (target && "ok" in target && target.ok === false) return target;
-        const pack = await loadCatalogPackage(b, fetch, request?.signal);
+        let resolvedVersion: string | undefined;
+        if (b.catalog === "clawhub") {
+          if (b.version !== undefined && b.version !== "") {
+            resolvedVersion = parseClawHubVersion(b.version);
+            if (!resolvedVersion) throw Object.assign(new Error("目录技能版本号无效"), { statusCode: 400, code: "error.catalog.identity" });
+          } else if (!request?.signal?.aborted) {
+            // 首次安装尽力记录远端最新版本号；元数据接口偶发失败不阻断正常安装。
+            try { resolvedVersion = (await readClawHubLatestVersion({ owner: b.owner, slug: b.slug }, fetch, request?.signal)).version; } catch {}
+          }
+        }
+        const pack = await loadCatalogPackage(resolvedVersion ? { ...b, version: resolvedVersion } : b, fetch, request?.signal);
         if (request?.signal?.aborted) {
           throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
         }
@@ -799,6 +816,145 @@ function apply(ctx: HostContext, config?: PluginConfig) {
           return repositories.installCatalog(catalogId, pack, { root: b.root, ...(b.workspace === undefined ? {} : { workspace: b.workspace }) });
         });
       }, { queued: false, afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/catalog/check-updates`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b, _scope, request) => {
+        const filterId = b.id !== undefined && b.id !== "" ? b.id : undefined;
+        if (filterId !== undefined && !parseClawHubCatalogId(filterId)) {
+          throw Object.assign(new Error("仅支持检查已安装的 ClawHub 技能"), { statusCode: 400, code: "error.catalog.identity" });
+        }
+        const listed = await enqueueMutation(() => repositories.list());
+        const copies = (listed.catalogCopies || []).filter(copy =>
+          copy.id.startsWith("clawhub:") && (filterId === undefined || copy.id === filterId)
+        );
+        const uniqueTargets = new Map<string, { owner: string; slug: string }>();
+        for (const copy of copies) {
+          if (!uniqueTargets.has(copy.id)) {
+            const parsed = parseClawHubCatalogId(copy.id);
+            if (parsed) uniqueTargets.set(copy.id, parsed);
+          }
+        }
+        if (uniqueTargets.size > 50) {
+          throw Object.assign(new Error("单次最多检查 50 个 ClawHub 技能"), { statusCode: 400, code: "error.catalog.tooMany" });
+        }
+        const latestMap = new Map<string, { version?: string; changelog?: string; error?: string; code?: string }>();
+        const queue = [...uniqueTargets.entries()];
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < queue.length && !request?.signal?.aborted) {
+            const [id, identity] = queue[cursor++];
+            try {
+              const latest = await readClawHubLatestVersion(identity, fetch, request?.signal);
+              latestMap.set(id, { version: latest.version, ...(latest.changelog ? { changelog: latest.changelog } : {}) });
+            } catch (caught) {
+              const err = caught as { message?: string; code?: string };
+              latestMap.set(id, { error: err?.message || "检查 ClawHub 更新失败", code: err?.code || "error.catalog.upstream" });
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, queue.length) }, () => worker()));
+        if (request?.signal?.aborted) {
+          throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
+        }
+        const items = copies.map(copy => {
+          const currentVersion = copy.version ?? null;
+          const latest = latestMap.get(copy.id);
+          if (!latest || latest.error) {
+            return {
+              id: copy.id,
+              name: copy.name,
+              installedRoot: copy.installedRoot,
+              ...(copy.installedWorkspace !== undefined ? { installedWorkspace: copy.installedWorkspace } : {}),
+              currentVersion,
+              latestVersion: null,
+              ...(copy.localModified !== undefined ? { localModified: copy.localModified } : {}),
+              canRollback: !!copy.canRollback,
+              status: "error" as const,
+              error: latest?.error || "检查 ClawHub 更新失败",
+              code: latest?.code || "error.catalog.upstream",
+            };
+          }
+          const latestVersion = latest.version ?? null;
+          const status: "update" | "current" | "unknown" = currentVersion === null ? "unknown" : currentVersion !== latestVersion ? "update" : "current";
+          return {
+            id: copy.id,
+            name: copy.name,
+            installedRoot: copy.installedRoot,
+            ...(copy.installedWorkspace !== undefined ? { installedWorkspace: copy.installedWorkspace } : {}),
+            currentVersion,
+            latestVersion,
+            ...(latest.changelog ? { changelog: latest.changelog } : {}),
+            ...(copy.localModified !== undefined ? { localModified: copy.localModified } : {}),
+            canRollback: !!copy.canRollback,
+            status,
+          };
+        });
+        return { items };
+      }, { queued: false }),
+    },
+    {
+      path: `${API_PREFIX}/catalog/preview-update`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b, _scope, request) => {
+        const parsed = parseClawHubCatalogId(b.id);
+        if (!parsed) throw Object.assign(new Error("仅支持更新已安装的 ClawHub 技能"), { statusCode: 400, code: "error.catalog.identity" });
+        if (b.rollback === true) {
+          return enqueueMutation(() => repositories.previewCatalogUpdate({ id: b.id, name: b.name, root: b.root, workspace: typeof b.workspace === "string" ? b.workspace : undefined, rollback: true }));
+        }
+        let version: string;
+        let changelog: string | undefined;
+        let fetchedLatest = false;
+        if (b.version !== undefined && b.version !== "") {
+          const valid = parseClawHubVersion(b.version);
+          if (!valid) throw Object.assign(new Error("目录技能版本号无效"), { statusCode: 400, code: "error.catalog.identity" });
+          version = valid;
+        } else {
+          const latest = await readClawHubLatestVersion(parsed, fetch, request?.signal);
+          version = latest.version;
+          changelog = latest.changelog;
+          fetchedLatest = true;
+        }
+        if (!fetchedLatest && !request?.signal?.aborted) {
+          // 显式指定版本时仅当远端 latest.version 精确匹配才附带其更新说明，避免混用新版 changelog。
+          try {
+            const latest = await readClawHubLatestVersion(parsed, fetch, request?.signal);
+            if (latest.version === version) changelog = latest.changelog;
+          } catch {}
+        }
+        const pack = await loadCatalogPackage({ catalog: "clawhub", owner: parsed.owner, slug: parsed.slug, version }, fetch, request?.signal);
+        if (request?.signal?.aborted) {
+          throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
+        }
+        const preview = await enqueueMutation(() => repositories.previewCatalogUpdate({ id: b.id, name: b.name, root: b.root, workspace: typeof b.workspace === "string" ? b.workspace : undefined }, pack));
+        return { ...preview, ...(changelog ? { changelog } : {}) };
+      }, { queued: false }),
+    },
+    {
+      path: `${API_PREFIX}/catalog/update`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b, _scope, request) => {
+        const parsed = parseClawHubCatalogId(b.id);
+        if (!parsed) throw Object.assign(new Error("仅支持更新已安装的 ClawHub 技能"), { statusCode: 400, code: "error.catalog.identity" });
+        const version = parseClawHubVersion(b.version);
+        if (!version) throw Object.assign(new Error("更新必须指定有效的目标版本号"), { statusCode: 400, code: "error.catalog.identity" });
+        const pack = await loadCatalogPackage({ catalog: "clawhub", owner: parsed.owner, slug: parsed.slug, version }, fetch, request?.signal);
+        if (request?.signal?.aborted) {
+          throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
+        }
+        return enqueueMutation(() => {
+          if (request?.signal?.aborted) {
+            throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
+          }
+          return repositories.updateCatalog({ id: b.id, name: b.name, root: b.root, workspace: typeof b.workspace === "string" ? b.workspace : undefined, token: b.token, overwrite: b.overwrite === true }, pack);
+        });
+      }, { queued: false, afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/catalog/rollback`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, (b) => repositories.rollbackCatalog({ id: b.id, name: b.name, root: b.root, workspace: typeof b.workspace === "string" ? b.workspace : undefined, token: b.token, overwrite: b.overwrite === true }), { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/repositories/add`,
@@ -1373,4 +1529,4 @@ function apply(ctx: HostContext, config?: PluginConfig) {
 export { activeSessionCwds, apply, inject, name, notifyChatCatalog, registerAgentSkillProviders };
 
 /** 请求体由各业务入口现有校验解析，此类型只声明路由转交的字段。 */
-type RequestBody = CreateInput & UploadInput & SkillRequest & RepositoryInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: unknown; enabled?: boolean; location?: string; category?: string; targetName?: string; targetId?: string; position?: "before" | "after"; direction?: "asc" | "desc"; catalog?: string; skillId?: string; owner?: string; slug?: string; path?: unknown; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string};
+type RequestBody = CreateInput & UploadInput & SkillRequest & RepositoryInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: unknown; enabled?: boolean; location?: string; category?: string; targetName?: string; targetId?: string; position?: "before" | "after"; direction?: "asc" | "desc"; catalog?: string; skillId?: string; owner?: string; slug?: string; path?: unknown; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string; version?: string; token?: string; overwrite?: boolean; rollback?: boolean};
