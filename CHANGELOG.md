@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.22] - 2026-12-23
+
+### ClawHub Version Checks, Updates & Rollback, plus External Lock Recognition
+
+- **Check, update, and roll back installed ClawHub skills**: **Discover Skills → ClawHub** now shows an installed skills panel where you can check for the latest version, preview release notes and file changes, back up and update in place, and restore the previous version when needed (#122, thanks @Hefeizhang-doc).
+- **Safeguards for local edits and legacy installs**: newly installed ClawHub skills record their version automatically and ask for confirmation before overwriting local edits. Older installs without a saved file baseline warn clearly that local edits cannot be detected automatically before backing up and replacing. Skills distributed directly via external GitHub report clearly that online package updates are not supported.
+- **Read-only recognition for external `npx skills` lock files**: the global Shared Agent directory now reads `.skill-lock.json` from its parent directory (or `XDG_STATE_HOME/skills/.skill-lock.json` when using the default directory), and project Shared Agent directories prefer `skills-lock.json` at the project root with fallback to legacy `.skills-lock.json`. External lock files are strictly read-only (#122).
+- **Quick repository links and update-check shortcut**: skills with a recognized HTTPS source repository that are not managed by this plugin now show an **Open source repository** action in the **More** menu. The **Global skills** and **Project skills** toolbars also add a **Check updates** shortcut that switches straight to **Discover Skills → Git Repos** and checks repositories for updates.
+
 ## [1.5.21] - 2026-12-23
 
 ### Auto-hide Empty Workspaces in Project Skills Dropdown
