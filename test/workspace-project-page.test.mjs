@@ -24,7 +24,15 @@ const react = {
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter((child) => child != null && typeof child !== "boolean") }),
   useState(initial) { const index = cursor++, store = state; if (!(index in store)) store[index] = initial; return [store[index], (next) => { store[index] = typeof next === "function" ? next(store[index]) : next; }]; },
   useRef(value) { const index = cursor++; return state[index] || (state[index] = { current: value }); },
-  useEffect(effect) { const index = cursor++; if (!(index in state)) { state[index] = true; effects.push(effect); } },
+  useEffect(effect, deps) {
+    const index = cursor++;
+    const prev = state[index];
+    const changed = !prev || !Array.isArray(deps) || !Array.isArray(prev.deps) || deps.length !== prev.deps.length || deps.some((value, i) => !Object.is(value, prev.deps[i]));
+    if (changed) {
+      state[index] = { deps };
+      effects.push(effect);
+    }
+  },
   useLayoutEffect() { cursor++; },
   forwardRef(render) { return render; },
   createContext() { return { Provider() {}, Consumer() {} }; },
@@ -74,6 +82,8 @@ globalThis.fetch = async (url, options = {}) => {
   const path = String(url).replace("/api/michengai/dsh-skills-manager", "");
   let data;
   if (path === "/state") data = globalData;
+  else if (path === "/repositories") data = { repositories: [{ id: "repo-1", owner: "acme", name: "demo", skills: [] }], installRoots: [{ key: "dsh", path: "C:/u/.dsh/skills", label: "DSH", available: true }], catalogInstalls: [], catalogCopies: [], catalogUnknownIds: [], catalogWarnings: [] };
+  else if (path === "/repositories/refresh") data = { id: body?.id || "repo-1", owner: "acme", name: "demo", skills: [] };
   else if (path === "/workspaces") {
     if (holdLists) return new Promise(resolve => listResponses.push({ resolve }));
     data = { items: workspaces.slice() };
@@ -244,6 +254,8 @@ try {
   const createAction = nodes(globalActions).find(node => node.props["aria-label"] === t("btn.add") || node.props["aria-label"] === t("btn.create"));
   assert.equal(createAction.props.style.backgroundColor, undefined, "搜索旁的创建按钮不覆盖主题背景色");
   assert.equal(createAction.props.style.color, undefined, "搜索旁的按钮不内联强调色");
+  const globalCheckUpdates = nodes(globalActions).find(node => node.props["aria-label"] === t("repo.checkUpdates"));
+  assert.ok(globalCheckUpdates, "全局技能工具栏应提供检查更新快捷图标按钮");
   await tab("项目技能");
 
   // 默认只读选择首个可用登记项，不依赖当前会话，不扫其他项目。
@@ -273,6 +285,8 @@ try {
     assert.equal(action.props.className, "dssm-icon-action", "项目页搜索旁按钮复用技能行边框样式");
     assert.equal(action.props.style.backgroundColor, undefined, "项目页搜索旁按钮不设置强调底色");
   }
+  const projectCheckUpdates = nodes(filterActions).find(node => node.props["aria-label"] === t("repo.checkUpdates"));
+  assert.ok(projectCheckUpdates, "项目技能工具栏应提供检查更新快捷图标按钮");
   await choose("D:/work/ghost");
   await choose("D:/unregistered");
   await choose("D:/work/empty");
@@ -861,6 +875,32 @@ try {
   assert.equal("workspace.unreadable" in client.DICT.zh, false, "移除未使用的 zh.workspace.unreadable");
   assert.equal("workspace.missing" in client.DICT.en, false, "移除未使用的 en.workspace.missing");
   assert.equal("workspace.unreadable" in client.DICT.en, false, "移除未使用的 en.workspace.unreadable");
+
+  // 15. 新挂载实例在全局页点击「检查更新」快捷按钮应切到「发现技能」并触发 /repositories/refresh。
+  const quickRefreshBefore = calls.filter(call => call.url.endsWith("/repositories/refresh")).length;
+  const quickOuter = [], quickInner = [];
+  let quickMountedKey;
+  const renderQuick = () => {
+    state = quickOuter; cursor = 0;
+    const view = component({ t, useSessions: (selector) => selector({ current: currentSession }) });
+    if (quickMountedKey !== view.props.key) { quickMountedKey = view.props.key; quickInner.length = 0; }
+    state = quickInner; cursor = 0;
+    return view.type(view.props);
+  };
+  let quickTree = renderQuick();
+  const quickCleanups = effects.splice(0).map((effect) => effect()).filter((fn) => typeof fn === "function");
+  await tick(); await tick();
+  quickTree = renderQuick();
+  effects.splice(0).forEach((effect) => { const c = effect(); if (typeof c === "function") quickCleanups.push(c); });
+  const quickBtn = nodes(nodes(quickTree).find(node => node.props?.className === "dssm-filters")).find(node => node.props["aria-label"] === t("repo.checkUpdates"));
+  assert.ok(quickBtn, "全局技能工具栏存在检查更新按钮");
+  quickBtn.props.onClick();
+  quickTree = renderQuick();
+  effects.splice(0).forEach((effect) => { const c = effect(); if (typeof c === "function") quickCleanups.push(c); });
+  await tick(); await tick(); await tick();
+  quickTree = renderQuick();
+  assert.ok(calls.filter(call => call.url.endsWith("/repositories/refresh")).length > quickRefreshBefore, "点击检查更新快捷按钮应触发仓库刷新检查");
+  quickCleanups.forEach((cleanup) => cleanup());
 
   assertSourceCleanup();
   console.log("项目页：顶部工作区选择、所选项取数、带工作区操作、搜索与失败处理均通过");

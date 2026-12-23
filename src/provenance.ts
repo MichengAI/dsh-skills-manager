@@ -59,12 +59,43 @@ async function readJson(file: string): Promise<unknown> {
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
-async function readLockIndex(rootPath: string): Promise<LockIndex | null> {
+/** 按来源边界推导只读锁文件候选路径（高优先级在前），绝不把全局或项目锁串用到其他根。 */
+function lockFilesForRoot(root: Pick<RootView, "path" | "key" | "kind" | "scope" | "projectRoot">): string[] {
+  const candidates: string[] = [];
+  if (root.scope === "project" && root.kind === "project-agents" && root.projectRoot) {
+    // npx skills 项目锁位于项目根目录；旧 .skills-lock.json 仅作同目录兼容回退。
+    candidates.push(join(root.projectRoot, "skills-lock.json"));
+  } else if (root.scope !== "project" && root.key === "agents") {
+    // 设置了 DSH_AGENTS_HOME 时以自定义目录为准，避免误读宿主 XDG_STATE_HOME 下的真实锁文件。
+    if (process.env.XDG_STATE_HOME && !process.env.DSH_AGENTS_HOME) {
+      candidates.push(join(process.env.XDG_STATE_HOME, "skills", ".skill-lock.json"));
+    }
+    candidates.push(join(dirname(root.path), ".skill-lock.json"));
+  }
+  candidates.push(join(root.path, ".skills-lock.json"));
+  return [...new Set(candidates)];
+}
+async function readLockEntries(file: string): Promise<Record<string, unknown> | null> {
   try {
-    const parsed = object(await readJson(join(rootPath, ".skills-lock.json")));
-    const entries = object(parsed?.skills ?? parsed);
-    return entries ? { entries } : null;
+    const parsed = object(await readJson(file));
+    return object(parsed?.skills ?? parsed);
   } catch { return null; }
+}
+async function readLockIndex(root: Pick<RootView, "path" | "key" | "kind" | "scope" | "projectRoot">): Promise<LockIndex | null> {
+  const files = lockFilesForRoot(root);
+  const layers: Record<string, unknown>[] = [];
+  for (const file of files) {
+    const entries = await readLockEntries(file);
+    if (entries) layers.push(entries);
+  }
+  if (!layers.length) return null;
+  const merged: Record<string, unknown> = Object.create(null);
+  // 倒序写入，使高优先级锁文件的同名条目覆盖低优先级回退条目。
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const layer = layers[i];
+    for (const key of Object.keys(layer)) merged[key] = layer[key];
+  }
+  return { entries: merged };
 }
 function segments(path: string): string[] { return path.split(/[\/]+/).filter(Boolean); }
 export function categoryOfRepoPath(skillPath: string | null | undefined, subdirectory?: string | null): string | null {
@@ -106,7 +137,7 @@ function fromInstallSource(source: InstallSource): SkillProvenance | null {
 function fromLockEntry(value: unknown): SkillProvenance | null {
   const entry = object(value);
   if (!entry) return null;
-  const info = sourceInfo(entry.source, entry.sourceType === "github");
+  const info = sourceInfo(entry.source, entry.sourceType === "github") ?? sourceInfo(entry.sourceUrl, false);
   if (!info) return null;
   const path = typeof entry.skillPath === "string" && entry.skillPath ? entry.skillPath : null;
   return { kind: "lock", ...info, category: categoryOfRepoPath(path), path };
@@ -142,8 +173,9 @@ export async function resolveProvenance(input: ProvenanceInput, lock: LockIndex 
 export async function attachProvenance<T extends { roots: RootView[] }>(snapshot: T): Promise<T> {
   const lockByRoot = new Map<string, LockIndex | null>();
   for (const root of snapshot.roots) {
-    let lock = lockByRoot.get(root.path);
-    if (lock === undefined) { lock = await readLockIndex(root.path); lockByRoot.set(root.path, lock); }
+    const cacheKey = JSON.stringify([root.key || "", root.kind || "", root.scope || "", root.projectRoot || "", root.path]);
+    let lock = lockByRoot.get(cacheKey);
+    if (lock === undefined) { lock = await readLockIndex(root); lockByRoot.set(cacheKey, lock); }
     const skills = root.skills || [];
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(16, skills.length) }, async () => {

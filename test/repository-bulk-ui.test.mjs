@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRepositoryUI, repositoryLocales } from '../src/repository-ui.ts';
 import { destinationPayload as realDestinationPayload } from '../src/destination-picker.ts';
 
-function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces = [], destinationPayloadValue = { root: 'dsh' }, destinationPayload = () => destinationPayloadValue } = {}) {
+function harness(skills, { active = true, locale = 'en', owner = 'o', name = 'repo', workspaces = [], destinationPayloadValue = { root: 'dsh' }, destinationPayload = () => destinationPayloadValue } = {}) {
   globalThis.sessionStorage?.clear?.();
   let values = [], deps = [], effects = [], cleanup = [], cursor = 0, ui;
   const react = {
@@ -24,14 +24,15 @@ function harness(skills, { locale = 'en', owner = 'o', name = 'repo', workspaces
   const t = (key, args = {}) => Object.entries(args).reduce((s,[k,v]) => s.replaceAll(`{${k}}`,String(v)), repositoryLocales[locale][key] || key);
   const useUI = createRepositoryUI({ react, Modal, Input, Button, Checkbox, SourceSelect, destination:{DestinationPicker:'picker',defaultDestination:()=>({scope:'user',location:'dsh'}),destinationPayload,destinationReady:()=>true}, api, headers:{}, translateError: (t,e) => e?.code ? t(e.code) : e?.message });
   let installed = async () => {};
-  function render(){ cursor=0; ui=useUI({active:true,t,onInstalled:installed}); }
+  let isActive = active;
+  function render(){ cursor=0; ui=useUI({active:isActive,t,onInstalled:installed}); }
   async function settle(){ for(let j=0;j<5;j++){render(); for(const e of effects.splice(0)){cleanup[e.i]?.();cleanup[e.i]=e.fn();} await new Promise(setImmediate);} render(); }
   function nodes(n){ if(!n || typeof n !== 'object') return []; if(Array.isArray(n)) return n.flatMap(nodes); return [n,...nodes(n.children),...nodes(n.props?.footer)]; }
   const all=()=>nodes([ui.actions,ui.content]);
   const find = f => all().find(f);
   const byText = s => find(n => n.type===Button && n.children.includes(s));
   const search=()=>find(n=>n.type===Input && n.props['aria-label']===t('repo.search'));
-  return {settle,render,find,all,byText,search,calls,t, setHandler:fn=>handler=fn, setInstalled:fn=>installed=fn, setRepos:fn=>reposSnapshot=fn, unmount:()=>{ cleanup.forEach(f=>f?.()); globalThis.sessionStorage?.clear?.(); }};
+  return {settle,render,find,all,byText,search,calls,t, getUI:()=>ui, setActive:v=>{isActive=v;}, setHandler:fn=>handler=fn, setInstalled:fn=>installed=fn, setRepos:fn=>reposSnapshot=fn, unmount:()=>{ cleanup.forEach(f=>f?.()); globalThis.sessionStorage?.clear?.(); }};
 }
 const skill = name => ({path:name,name,description:name,status:'available',installedRoot:null});
 const copySkill = name => ({...skill(name),status:'installed',installations:[{installedRoot:'dsh',tracked:true,canUninstall:true,canRollback:true}]});
@@ -677,4 +678,77 @@ test('issue 115: bulk install preflight disables Run batch when all selected ite
   assert.ok(h.all().some(n => n.children.includes('Installable · 1')));
   assert.ok(h.all().some(n => n.children.includes('1 will run, 0 will be skipped')));
   assert.equal(h.byText('Run batch').props.disabled, false, '切换到未安装的 Shared Agent 后按钮恢复可用');
+});
+
+test('checkUpdates switches to github subsource and refreshes repos without race when activated from another tab', async () => {
+  const h = harness([updatable('demo')], { active: true, locale: 'zh' });
+  await h.settle();
+  // 先折叠更新面板并切到 ClawHub 子源，再模拟用户切回全局页后点「检查更新」。
+  h.find(n => n.props?.className === 'dssm-upd-head').props.onClick();
+  await h.settle();
+  assert.equal(h.find(n => n.props?.className === 'dssm-upd-body'), undefined, '前提：面板应处于折叠状态');
+  const clawhubTab = h.find(n => n.type === 'button' && String(n.props?.className || '').includes('dssm-subsource-btn') && n.children?.includes(h.t('repo.subsource.clawhub')));
+  assert.ok(clawhubTab, '应能切换到 ClawHub 子源');
+  clawhubTab.props.onClick();
+  h.setActive(false);
+  await h.settle();
+  assert.equal(h.find(n => n.props?.className === 'dssm-upd-head'), undefined, '非 GitHub 子源下不展示更新面板');
+
+  h.calls.length = 0;
+  assert.equal(typeof h.getUI().checkUpdates, 'function', 'repositoryUI 必须暴露 checkUpdates 快捷入口');
+  h.getUI().checkUpdates();
+  h.setActive(true);
+  await h.settle();
+
+  const repoLoads = h.calls.filter(c => c.path === '/repositories');
+  const refreshes = h.calls.filter(c => c.path === '/repositories/refresh');
+  assert.deepEqual(refreshes.map(c => c.body), [{ id: 'r' }], '激活后应刷新全部已订阅仓库');
+  assert.ok(repoLoads.length >= 2, '检查前先加载最新列表，刷新完成后再次重载');
+  const updHead = h.find(n => n.props?.className === 'dssm-upd-head');
+  assert.ok(updHead, '应切回 Git 仓库子源并展示更新汇总面板');
+  assert.equal(updHead.props['aria-expanded'], true, '更新汇总面板应自动展开');
+  assert.ok(h.find(n => n.props?.className === 'dssm-upd-body'), '应渲染展开后的更新面板明细');
+});
+
+test('checkUpdates loads then refreshes when already active, and skips refresh when there are no repos', async () => {
+  const h = harness([updatable('demo')], { active: true, locale: 'zh' });
+  await h.settle();
+  h.calls.length = 0;
+
+  h.getUI().checkUpdates();
+  await h.settle();
+  assert.deepEqual(h.calls.filter(c => c.path === '/repositories/refresh').map(c => c.body), [{ id: 'r' }]);
+
+  const empty = harness([], { active: true, locale: 'zh' });
+  empty.setRepos(() => ({ repositories: [], installRoots: [{ key: 'dsh', available: true, path: '/skills' }] }));
+  await empty.settle();
+  empty.calls.length = 0;
+  empty.getUI().checkUpdates();
+  await empty.settle();
+  assert.equal(empty.calls.filter(c => c.path === '/repositories/refresh').length, 0, '无订阅仓库时不触发 refresh');
+  assert.equal(empty.all().some(n => n.children?.includes(empty.t('repo.refreshed'))), false, '无订阅仓库时不误报刷新完成');
+});
+
+test('checkUpdates exposes busy during initial load and ignores duplicate calls', async () => {
+  let resolveLoad;
+  const snapshot = { repositories: [{ id: 'r', owner: 'o', name: 'repo', skills: [updatable('demo')] }], installRoots: [{ key: 'dsh', available: true, path: '/skills' }] };
+  const h = harness([updatable('demo')], { active: true, locale: 'zh' });
+  await h.settle();
+  let first = true;
+  h.setRepos(() => {
+    if (first) { first = false; return new Promise(resolve => { resolveLoad = resolve; }); }
+    return snapshot;
+  });
+  h.calls.length = 0;
+
+  h.getUI().checkUpdates();
+  h.render();
+  assert.equal(h.getUI().busy, true, '首次加载仓库列表期间 repositoryUI.busy 必须为 true');
+  h.getUI().checkUpdates();
+  assert.equal(h.calls.filter(c => c.path === '/repositories').length, 1, '忙碌期间重复调用不得重复请求');
+
+  resolveLoad(snapshot);
+  await h.settle();
+  assert.equal(h.getUI().busy, false, '检查完成后 busy 必须复位');
+  assert.equal(h.calls.filter(c => c.path === '/repositories/refresh').length, 1);
 });

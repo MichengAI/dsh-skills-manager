@@ -203,10 +203,13 @@ const skillStart = source.indexOf('      function renderSkill(root:');
 const skillEnd = source.indexOf('      var rows =', skillStart);
 assert.ok(skillStart >= 0 && skillEnd > skillStart, 'renderSkill 必须存在');
 
+const safeStart = source.indexOf('      function safeProvenanceUrl(');
+const safeEnd = source.indexOf('      /** 第一层永远是来源目录', safeStart);
+const safeFnBlock = stripTypeScriptTypes(source.slice(safeStart, safeEnd));
 const skillBlock = stripTypeScriptTypes(source.slice(skillStart, skillEnd));
 const makeRenderSkill = new Function(
   'h', 't', 'isSkillEnabled', 'renderInvocationBadge', 'renderTokenBadge', 'renderSkillStatusIcon', 'SkillSwitch', 'renderLinkedNote', 'renderFallback', 'SourceSelect', 'moreIcon', 'busy', 'filters', 'allRoots', 'draggingRef', 'post', 'openDetail', 'setSkillNoteText', 'setModal', 'rootDisplayName',
-  skillBlock + '\nreturn renderSkill;'
+  safeFnBlock + '\n' + skillBlock + '\nreturn renderSkill;'
 );
 
 const fakeRoot = { key: 'dsh', toggleable: true, mutable: true, enabled: true, categories: [] };

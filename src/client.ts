@@ -1563,7 +1563,10 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         if (categories.length && currentCatId !== "") {
           menu.push({ value: "category:", label: t("category.assign", { name: t("category.uncategorized") }) });
         }
-        if (skill.installSource && skill.linked !== true) menu.push({ value: "update", label: t("repo.manageUpdate") });
+        var canManageUpdate = !!(skill.installSource && skill.linked !== true);
+        var provUrl = safeProvenanceUrl(skill.provenance && skill.provenance.url);
+        if (canManageUpdate) menu.push({ value: "update", label: t("repo.manageUpdate") });
+        else if (provUrl) menu.push({ value: "open-repo", label: t("group.openRepo", { repo: (skill.provenance && skill.provenance.repo) || provUrl }) });
         menu.push({ value: "note", label: t("skill.editNote") });
         if (root.mutable && skill.linked !== true) menu.push({ value: "trash", label: t("btn.trash"), danger: true });
         var statusTitle = skill.shadowedBy ? t("status.shadowedBy", { source: (function () { var winner = allRoots.find(function (item) { return item.key === skill.shadowedBy!.root; }); return winner ? rootDisplayName(t, winner) : skill.shadowedBy!.root; })() }) : undefined;
@@ -1576,6 +1579,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
             post("/category-assign", scoped({ root: root.key, name: skill.name, category: categoryId }), "category.assigned", { name: skill.name, category: category ? category.name : t("category.uncategorized") });
           }
           if (action === "update") { repositoryUI.focusSource(skill.installSource!, skill.name); setScope("repositories"); }
+          if (action === "open-repo" && provUrl) window.open(provUrl, "_blank", "noopener,noreferrer");
           if (action === "note") { setSkillNoteText(skill.customNote || ""); setModal({ type: "skill-note", root: root.key, name: skill.name, note: skill.customNote || "", workspace: workspacePath }); }
           if (action === "trash") setModal({ type: "trash-confirm", root: root.key, name: skill.name, workspace: workspacePath });
         } }),
@@ -1819,7 +1823,8 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
         if (!value) return null;
         try {
           var parsed = new URL(value);
-          return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname ? parsed.href : null;
+          // 纵深防御：外链仅允许无凭据的 HTTPS 地址，与服务端 provenance.ts 对齐。
+          return parsed.protocol === "https:" && parsed.hostname && !parsed.username && !parsed.password ? parsed.href : null;
         } catch (_error) { return null; }
       }
       /** 第一层永远是来源目录（DSH / 公共 Agent / Claude Code…），仓库与类别是它下面的两级子分类。 */
@@ -2054,6 +2059,7 @@ import { setupSidebarEntry, sidebarLocales, sidebarEntryCss } from "./sidebar-en
       var skillControls = [ scope === "project" ? null : h("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function (item) { return h("div", { key: item[1], className: "dssm-stat" }, h("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), "")); })), scope === "project" || enabledDescriptionTokens < 1 ? null : h("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "≈" + enabledDescriptionTokens.toLocaleString(t("format.locale"))), h("span", { className: "dssm-token-summary-text" }, t("token.summaryLabel"))), h("div", { key: "filters", className: "dssm-filters" }, scope === "project" ? null : h("div", { className: "dssm-source-filter" }, h(SourceSelect, { value: activeSource, label: t("filter.source"), options: options, onChange: setSource })), h("div", { className: "dssm-status-filter" }, h(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })), scope === "project" ? h("div", { className: "dssm-project-filter" }, h(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !projectDropdownWorkspaces.length, options: projectDropdownWorkspaces.map(function (row) { return { value: workspacePath(row), label: row.name + (projectDropdownWorkspaces.filter(function (other) { return other.name === row.name; }).length > 1 ? " · " + workspacePath(row) : "") }; }), onChange: selectWorkspace })) : null, h(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }),
         scope !== "trash" ? h("div", { className: "dssm-filter-actions" },
           filterActionButton(t("btn.refresh"), strokeIcon("M13.5 8A5.5 5.5 0 118 2.5c2.3 0 4.3 1.4 5.1 3.5m.4-3.5v3.5H10"), function () { refresh(false); if (scope === "project") refreshWorkspaceDetails(); }, busy || snapshot.loading),
+          filterActionButton(t("repo.checkUpdates"), strokeIcon("M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M3 12.5h10"), function () { repositoryUI.checkUpdates(); setScope("repositories"); }, busy || snapshot.loading || repositoryUI.busy),
           h(SourceSelect, {
             action: true,
             icon: strokeIcon("M8 2.5v11M2.5 8h11"),

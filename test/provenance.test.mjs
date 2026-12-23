@@ -186,3 +186,125 @@ test('cold and warm refreshes bound concurrent probes for unrecorded skills', as
     assert.ok(skills.every(skill => skill.provenance.kind === 'root'));
   }
 });
+
+test('global agents root reads .skill-lock.json from parent directory and isolates other roots', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'provenance-global-lock-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const prevXdg = process.env.XDG_STATE_HOME;
+  const prevAgents = process.env.DSH_AGENTS_HOME;
+  delete process.env.XDG_STATE_HOME;
+  delete process.env.DSH_AGENTS_HOME;
+  t.after(() => {
+    if (prevXdg === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prevXdg;
+    if (prevAgents === undefined) delete process.env.DSH_AGENTS_HOME; else process.env.DSH_AGENTS_HOME = prevAgents;
+  });
+  const agentsHome = join(base, '.agents');
+  const agentsSkills = join(agentsHome, 'skills');
+  const dshSkills = join(base, '.dsh', 'skills');
+  await mkdir(join(agentsSkills, 'alpha'), { recursive: true });
+  await mkdir(join(dshSkills, 'alpha'), { recursive: true });
+  await writeFile(join(agentsHome, '.skill-lock.json'), JSON.stringify({
+    version: 3,
+    skills: {
+      alpha: { source: 'org/alpha', sourceType: 'github', skillPath: 'skills/alpha/SKILL.md' },
+    },
+  }));
+  const snapshot = {
+    roots: [
+      { key: 'agents', scope: 'user', path: agentsSkills, skills: [{ name: 'alpha', path: join(agentsSkills, 'alpha', 'SKILL.md') }] },
+      { key: 'dsh', scope: 'user', path: dshSkills, skills: [{ name: 'alpha', path: join(dshSkills, 'alpha', 'SKILL.md') }] },
+    ],
+  };
+  await attachProvenance(snapshot);
+  assert.equal(snapshot.roots[0].skills[0].provenance.kind, 'lock');
+  assert.equal(snapshot.roots[0].skills[0].provenance.url, 'https://github.com/org/alpha');
+  assert.equal(snapshot.roots[0].skills[0].provenance.path, 'skills/alpha/SKILL.md');
+  assert.equal(snapshot.roots[1].skills[0].provenance.kind, 'root', '其他全局目录不得误读 .agents/.skill-lock.json');
+});
+
+test('global agents root honors XDG_STATE_HOME only when DSH_AGENTS_HOME is unset', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'provenance-xdg-lock-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const prevXdg = process.env.XDG_STATE_HOME;
+  const prevAgents = process.env.DSH_AGENTS_HOME;
+  const xdgHome = join(base, 'xdg');
+  const agentsHome = join(base, 'custom-agents');
+  const agentsSkills = join(agentsHome, 'skills');
+  await mkdir(join(xdgHome, 'skills'), { recursive: true });
+  await mkdir(join(agentsSkills, 'beta'), { recursive: true });
+  await writeFile(join(xdgHome, 'skills', '.skill-lock.json'), JSON.stringify({
+    version: 3,
+    skills: { beta: { source: 'org/from-xdg', sourceType: 'github', skillPath: 'skills/beta/SKILL.md' } },
+  }));
+  await writeFile(join(agentsHome, '.skill-lock.json'), JSON.stringify({
+    version: 3,
+    skills: { beta: { source: 'org/from-custom', sourceType: 'github', skillPath: 'skills/beta/SKILL.md' } },
+  }));
+  t.after(() => {
+    if (prevXdg === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prevXdg;
+    if (prevAgents === undefined) delete process.env.DSH_AGENTS_HOME; else process.env.DSH_AGENTS_HOME = prevAgents;
+  });
+  process.env.XDG_STATE_HOME = xdgHome;
+  delete process.env.DSH_AGENTS_HOME;
+  const snapXdg = { roots: [{ key: 'agents', scope: 'user', path: agentsSkills, skills: [{ name: 'beta', path: join(agentsSkills, 'beta', 'SKILL.md') }] }] };
+  await attachProvenance(snapXdg);
+  assert.equal(snapXdg.roots[0].skills[0].provenance.url, 'https://github.com/org/from-xdg');
+
+  process.env.DSH_AGENTS_HOME = agentsHome;
+  const snapCustom = { roots: [{ key: 'agents', scope: 'user', path: agentsSkills, skills: [{ name: 'beta', path: join(agentsSkills, 'beta', 'SKILL.md') }] }] };
+  await attachProvenance(snapCustom);
+  assert.equal(snapCustom.roots[0].skills[0].provenance.url, 'https://github.com/org/from-custom');
+});
+
+test('project-agents reads project root skills-lock.json with legacy fallback and does not leak to project-dsh', async (t) => {
+  const project = await mkdtemp(join(tmpdir(), 'provenance-project-lock-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const projAgents = join(project, '.agents', 'skills');
+  const projDsh = join(project, '.dsh', 'skills');
+  await mkdir(join(projAgents, 'gamma'), { recursive: true });
+  await mkdir(join(projAgents, 'legacy'), { recursive: true });
+  await mkdir(join(projDsh, 'gamma'), { recursive: true });
+  await writeFile(join(project, 'skills-lock.json'), JSON.stringify({
+    version: 2,
+    skills: {
+      gamma: { source: 'org/project-new', sourceType: 'github', skillPath: 'skills/gamma/SKILL.md' },
+    },
+  }));
+  await writeFile(join(projAgents, '.skills-lock.json'), JSON.stringify({
+    skills: {
+      gamma: { source: 'org/project-old', sourceType: 'github', skillPath: 'old/gamma/SKILL.md' },
+      legacy: { source: 'org/legacy-only', sourceType: 'github', skillPath: 'skills/legacy/SKILL.md' },
+    },
+  }));
+  const snapshot = {
+    roots: [
+      { key: 'project-agents:abc', kind: 'project-agents', scope: 'project', projectRoot: project, path: projAgents, skills: [
+        { name: 'gamma', path: join(projAgents, 'gamma', 'SKILL.md') },
+        { name: 'legacy', path: join(projAgents, 'legacy', 'SKILL.md') },
+      ] },
+      { key: 'project-dsh:abc', kind: 'project-dsh', scope: 'project', projectRoot: project, path: projDsh, skills: [
+        { name: 'gamma', path: join(projDsh, 'gamma', 'SKILL.md') },
+      ] },
+    ],
+  };
+  await attachProvenance(snapshot);
+  assert.equal(snapshot.roots[0].skills[0].provenance.url, 'https://github.com/org/project-new', '项目根 skills-lock.json 优先于旧 .skills-lock.json');
+  assert.equal(snapshot.roots[0].skills[1].provenance.url, 'https://github.com/org/legacy-only', '项目根缺失该条目时仍兼容旧 .skills-lock.json');
+  assert.equal(snapshot.roots[1].skills[0].provenance.kind, 'root', 'project-dsh 不得误读 project-agents 的锁文件');
+});
+
+test('lock entry falls back to sourceUrl when source is not a URL or github shorthand', async () => {
+  const result = await resolveProvenance(
+    { rootPath: '/skills', skillPath: '/skills/tool/SKILL.md', name: 'tool' },
+    { entries: { tool: { source: 'team/tool', sourceType: 'gitlab', sourceUrl: 'https://gitlab.com/team/tool.git', skillPath: 'skills/tool/SKILL.md' } } },
+  );
+  assert.equal(result.kind, 'lock');
+  assert.equal(result.url, 'https://gitlab.com/team/tool');
+
+  const untypedShorthand = await resolveProvenance(
+    { rootPath: '/skills', skillPath: '/skills/tool/SKILL.md', name: 'tool' },
+    { entries: { tool: { sourceUrl: 'org/repo', skillPath: 'skills/tool/SKILL.md' } } },
+  );
+  assert.equal(untypedShorthand.kind, 'root', '无 sourceType 的 sourceUrl 简写不得猜成 GitHub');
+  assert.equal(untypedShorthand.url, null);
+});

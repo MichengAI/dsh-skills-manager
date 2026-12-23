@@ -91,7 +91,7 @@ assert.ok(flatten(githubRendered).some(node => node.type === 'button' && node.pr
 assert.ok(flatten(githubRendered).filter(node => node.type === 'button').every(button => !flatten(button).some(node => node.type === 'a')), 'repository link is never inside a button');
 assert.ok(flatten(ui.renderProvenanceRepo(groups[0], gitlab)).some(node => node.type === 'svg' && node.props.viewBox === '0 0 24 24'), 'GitLab 仓库使用 GitLab 品牌图标而非 GitHub 图标');
 assert.ok(flatten(ui.renderProvenanceRepo(groups[0], github)).some(node => node.type === 'svg' && node.props.viewBox === '0 0 32 32'), 'GitHub 仓库保留 GitHub 图标');
-for (const url of ['javascript:alert(1)', '//evil.test/x', 'https://', null]) {
+for (const url of ['javascript:alert(1)', '//evil.test/x', 'https://', 'http://github.com/team/tool', 'https://user:pass@github.com/team/tool', null]) {
   filteredRows[0].skill.provenance.url = url;
   const group = ui.collectProvenanceRoots()[0];
   const rendered = ui.renderProvenanceRepo(group, group.repos.find(repo => repo.rows.some(row => row.skill.name === 'one')));
@@ -102,12 +102,17 @@ const skillEnd = source.indexOf('      var rows =', skillStart);
 const extraStart = source.indexOf('      function sourceExtra(');
 const extraEnd = source.indexOf('      function AntdFolderClosed()', extraStart);
 const skillFns = stripTypeScriptTypes(source.slice(skillStart, skillEnd) + source.slice(extraStart, extraEnd));
+const safeStart = source.indexOf('      function safeProvenanceUrl(');
+const safeEnd = source.indexOf('      /** 第一层永远是来源目录', safeStart);
+const safeFn = stripTypeScriptTypes(source.slice(safeStart, safeEnd));
 const makeSkill = new Function('env', `
-  const { h, t, filters } = env;
+  const { h, t, filters, windowOpen } = env;
+  const window = { open: windowOpen || (() => {}) };
   const isSkillEnabled = () => true, busy = false, allRoots = [], draggingRef = { current: null };
   const moreIcon = () => null, SourceSelect = function SourceSelect() {}, SkillSwitch = function SkillSwitch() {};
   const renderSkillStatusIcon = () => null, renderLinkedNote = () => null, renderFallback = () => null, renderInvocationBadge = () => null, renderTokenBadge = () => null;
   const iconButton = (label) => h('button', { 'aria-label': label }), strokeIcon = () => null, canToggleSource = () => true;
+  ${safeFn}
   ${skillFns}
   return { renderSkill, sourceExtra };
 `);
@@ -161,5 +166,29 @@ assert.ok(matchSkillQuery(testRow, 'super-repo'), '可根据来源仓库名搜�
 assert.ok(matchSkillQuery(testRow, 'devops'), '可根据来源仓库内分类目录搜索到技能');
 assert.ok(matchSkillQuery(testRow, 'my-tool'), '可根据技能名称搜索');
 assert.equal(matchSkillQuery(testRow, 'unrelated-query'), false, '无关关键词不匹配');
+
+// 验证 renderSkill 的「更多」菜单中外部来源仓库链接
+const opened = [];
+const extUI = makeSkill({ h, t, filters: { group: '' }, windowOpen: (...args) => opened.push(args) });
+const extRow = extUI.renderSkill(classifiedRoot, { name: 'ext', description: 'ext', provenance: { kind: 'lock', repo: 'acme/ext', url: 'https://github.com/acme/ext' } });
+const extMenu = flatten(extRow).find(node => node.props.label === 'btn.more');
+assert.ok(extMenu.props.options.some(option => option.value === 'open-repo'), '无 installSource 但有安全 HTTPS provenance.url 时应提供打开来源仓库菜单项');
+extMenu.props.onChange('open-repo');
+assert.deepEqual(opened, [['https://github.com/acme/ext', '_blank', 'noopener,noreferrer']]);
+
+const managedRow = extUI.renderSkill(classifiedRoot, { name: 'managed', description: 'm', installSource: { id: 'r1' }, provenance: { kind: 'install', repo: 'acme/m', url: 'https://github.com/acme/m' } });
+const managedMenu = flatten(managedRow).find(node => node.props.label === 'btn.more');
+assert.ok(managedMenu.props.options.some(option => option.value === 'update'));
+assert.equal(managedMenu.props.options.some(option => option.value === 'open-repo'), false, '已有可管理更新项时不重复显示打开来源仓库');
+
+const linkedRow = extUI.renderSkill(classifiedRoot, { name: 'lnk', description: 'l', linked: true, installSource: { id: 'r2' }, provenance: { kind: 'lock', repo: 'acme/lnk', url: 'https://github.com/acme/lnk' } });
+const linkedMenu = flatten(linkedRow).find(node => node.props.label === 'btn.more');
+assert.ok(linkedMenu.props.options.some(option => option.value === 'open-repo'), 'linked 技能无更新入口时若有安全外链仍应显示打开来源仓库');
+
+for (const badUrl of ['javascript:alert(1)', 'http://github.com/acme/bad', 'https://user:pass@github.com/acme/bad']) {
+  const unsafeRow = extUI.renderSkill(classifiedRoot, { name: 'bad', description: 'b', provenance: { kind: 'lock', repo: 'acme/bad', url: badUrl } });
+  const unsafeMenu = flatten(unsafeRow).find(node => node.props.label === 'btn.more');
+  assert.equal(unsafeMenu.props.options.some(option => option.value === 'open-repo'), false, `不安全的 provenance.url 不得出现在菜单中: ${badUrl}`);
+}
 
 console.log('provenance UI identity, links and interaction tests passed');

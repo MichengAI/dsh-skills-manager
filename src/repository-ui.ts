@@ -539,6 +539,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
     const [form, setForm] = react.useState<Record<string, string>>({ url: "", ref: "", subdirectory: "" });
     const locked = react.useRef(false);
     const mounted = react.useRef(true);
+    const pendingCheckUpdates = react.useRef(false);
     const [starsRevision, setStarsRevision] = react.useState(0);
     const listRevision = react.useRef(0);
     // 等待后台结果时只读取星标，列表替换后丢弃旧请求，离开页面即停止。
@@ -561,7 +562,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       }
       return () => { controller.abort(); clearTimeout(timer); };
     }, [active, starsRevision, subsource]);
-    react.useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+    react.useEffect(() => { mounted.current = true; return () => { mounted.current = false; pendingCheckUpdates.current = false; }; }, []);
     async function load() {
       const data = await api("/repositories") as ApiRoutes["/repositories"];
       if (mounted.current) {
@@ -921,36 +922,57 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       const err = result.error || (result as any).data?.error;
       if (err) setFeedback({ error: true, payload: err });
     }
+    async function runRefresh(selected: RepoView[]) {
+      const failed: string[] = [];
+      let lastError: unknown;
+      try {
+        for (let i = 0; i < selected.length; i++) {
+          const repo = selected[i];
+          setRefreshing({ id: repo.id, name: repo.owner + "/" + repo.name, index: i + 1, total: selected.length });
+          const result = await post("refresh", { id: repo.id });
+          const err = result.error || (result as any).data?.error;
+          if (err) {
+            failed.push(repo.owner + "/" + repo.name);
+            lastError = err;
+          }
+        }
+        await load();
+        if (mounted.current) {
+          if (failed.length === 0) {
+            setFeedback({ key: "repo.refreshed" });
+          } else if (failed.length === selected.length) {
+            setFeedback({ error: true, payload: lastError });
+          } else {
+            setFeedback({ error: true, key: "repo.partialRefreshFailed", params: { names: failed.join(t("repo.listSeparator")) } });
+          }
+        }
+      } finally {
+        if (mounted.current) setRefreshing(null);
+      }
+    }
     function refresh(selected: RepoView[]) {
       setUpdPanelCollapsed(false);
+      return perform(() => runRefresh(selected), false, true);
+    }
+    function runCheckUpdatesAll() {
       return perform(async () => {
-        const failed: string[] = [];
-        let lastError: unknown;
-        try {
-          for (let i = 0; i < selected.length; i++) {
-            const repo = selected[i];
-            setRefreshing({ id: repo.id, name: repo.owner + "/" + repo.name, index: i + 1, total: selected.length });
-            const result = await post("refresh", { id: repo.id });
-            const err = result.error || (result as any).data?.error;
-            if (err) {
-              failed.push(repo.owner + "/" + repo.name);
-              lastError = err;
-            }
-          }
-          await load();
-          if (mounted.current) {
-            if (failed.length === 0) {
-              setFeedback({ key: "repo.refreshed" });
-            } else if (failed.length === selected.length) {
-              setFeedback({ error: true, payload: lastError });
-            } else {
-              setFeedback({ error: true, key: "repo.partialRefreshFailed", params: { names: failed.join(t("repo.listSeparator")) } });
-            }
-          }
-        } finally {
-          if (mounted.current) setRefreshing(null);
-        }
-      }, false, true);
+        const data = await load();
+        const list = data?.repositories || [];
+        // 无已订阅仓库时只加载列表，不触发空的完成提示。
+        if (!list.length || !mounted.current) return;
+        await runRefresh(list);
+      }, false, false);
+    }
+    function checkUpdates() {
+      setSubsource("github");
+      setUpdPanelCollapsed(false);
+      if (locked.current || refreshing) return;
+      if (active) {
+        void runCheckUpdatesAll();
+      } else {
+        // 从全局/项目页跳转时先排队，交由激活 effect 在首次 load 后顺序执行，避免抢锁。
+        pendingCheckUpdates.current = true;
+      }
     }
     function openDetail(repo: RepoView, skill: RepoSkill) {
       return perform(async () => {
@@ -1017,7 +1039,15 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         }
       }, false);
     }
-    react.useEffect(() => { if (active) perform(load, false); }, [active]);
+    react.useEffect(() => {
+      if (!active) return;
+      if (pendingCheckUpdates.current) {
+        pendingCheckUpdates.current = false;
+        void runCheckUpdatesAll();
+        return;
+      }
+      perform(load, false);
+    }, [active]);
     react.useEffect(() => {
       if (active) {
         if (subsource === "clawhub") {
@@ -2008,6 +2038,6 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
       subsource === "github" ? (repos.length ? groups : h("div", { className: "dssm-empty" }, t("repo.empty"))) :
         subsource === "skillsh" ? skillshView : catalogQuery.trim() ? clawhubSearchView : catalogView,
       h("p", { className: "dssm-note" }, t("repo.footer")), dialog);
-    return { actions, content, focusSource: (origin: InstallSource, name: string) => { setSource(origin.id); setQuery(name); setStatus(""); setExpanded({ [origin.id]: true }); } };
+    return { actions, content, busy: busy || !!refreshing, focusSource: (origin: InstallSource, name: string) => { setSource(origin.id); setQuery(name); setStatus(""); setExpanded({ [origin.id]: true }); }, checkUpdates };
   };
 }
