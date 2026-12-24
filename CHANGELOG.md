@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.23] - 2026-12-24
+
+### DeepSeek Harness 0.4.0-alpha.1 & 0.3.0-rc.5 Compatibility
+
+- **Support DeepSeek Harness `0.4.0-alpha.1` and `0.3.0-rc.5`**: Skills Manager now installs and runs on the `0.4.0` host generation and `0.3.0-rc.5`, widening the supported host range to `>=0.2.2-rc.1 <0.5.0-0` while preserving backward compatibility across `0.2.2-rc.1` through `0.3.x`.
+- **Keep project workspace discovery working on `0.4.0-alpha.1`**: updated workspace resolution to follow the new host environment directory structure so listing, opening, creating, importing, and toggling project skills continue to work normally on both `0.4.0` and earlier hosts.
+- **React 19 compatibility**: widened React peer compatibility so installation succeeds cleanly alongside both React 18 and React 19 hosts.
+- **Updated support matrix and documentation**: verified compatibility across `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-alpha.1`, with localized README compatibility badges and notes updated to match.
+
 ## [1.5.22] - 2026-12-23
 
 ### ClawHub Version Checks, Updates & Rollback, plus External Lock Recognition
