@@ -33,7 +33,22 @@ const start = source.indexOf('      type ProvenanceRow =');
 const end = source.indexOf('      function renderTrash()', start);
 assert.ok(start >= 0 && end > start, 'provenance UI source is present');
 const grouping = stripTypeScriptTypes(source.slice(start, end));
-const make = new Function('filteredRows', 'h', 't', 'expanded', 'query', 'activeSource', 'filters', 'filterKey', 'renderSkill', 'foldChevron', 'sourceExtra', 'rootDisplayName', 'renderRootIcon', 'renderRepoBrandIconByUrl', 'countKey', 'setExpanded', 'strokeIcon', 'scope', 'selectedWorkspace', 'roots', 'renderRoot', 'workspaceList', 'workspaceRows', 'rows', 'selectedDetail', grouping + '\nreturn { collectProvenanceRoots, renderProvenanceRepo, renderProvenanceRoot, renderProvenanceList, renderList };');
+const selHelperStart = source.indexOf('    function canToggleSource(');
+const selHelperEnd = source.indexOf('    // 先限制作用域和项目', selHelperStart);
+assert.ok(selHelperStart >= 0 && selHelperEnd > selHelperStart, 'selection helper functions are present');
+const selHelperFns = stripTypeScriptTypes(source.slice(selHelperStart, selHelperEnd));
+const badgeHelperStart = source.indexOf('      function renderSourceSelectionBadges(');
+const badgeHelperEnd = source.indexOf('      function renderInvocationBadge(', badgeHelperStart);
+assert.ok(badgeHelperStart >= 0 && badgeHelperEnd > badgeHelperStart, 'selection badge/hint helpers are present');
+const badgeHelperFns = stripTypeScriptTypes(source.slice(badgeHelperStart, badgeHelperEnd));
+const reactStub = { Fragment: Symbol.for('react.fragment') };
+const realSelHelpers = new Function(`${selHelperFns}\nreturn { canToggleSource, supportsOnDemandSelection, rootSelectionCount, isRootOnDemand, isRootClosed };`)();
+assert.equal(
+  realSelHelpers.isRootOnDemand({ key: 'project-dsh:abc', kind: 'project-dsh', toggleable: true, enabled: false, selectionCount: 1 }),
+  false,
+  '真实 isRootOnDemand 必须拒绝 project-dsh（对齐 canToggleSource）',
+);
+const make = new Function('filteredRows', 'h', 't', 'expanded', 'query', 'activeSource', 'filters', 'filterKey', 'renderSkill', 'foldChevron', 'sourceExtra', 'rootDisplayName', 'renderRootIcon', 'renderRepoBrandIconByUrl', 'countKey', 'setExpanded', 'strokeIcon', 'scope', 'selectedWorkspace', 'roots', 'renderRoot', 'workspaceList', 'workspaceRows', 'rows', 'selectedDetail', 'react', `${selHelperFns}\n${badgeHelperFns}\n${grouping}\nreturn { collectProvenanceRoots, renderProvenanceRepo, renderProvenanceRoot, renderProvenanceList, renderList, isRootOnDemand };`);
 const root = { key: 'dsh', path: '/skills', mutable: true, categories: [] };
 const skill = (name, provenance) => ({ name, provenance });
 const filteredRows = [
@@ -41,9 +56,9 @@ const filteredRows = [
   skill('two', { repo: 'team/tool', identity: 'gitlab:team/tool', url: 'https://gitlab.com/team/tool', kind: 'install', category: 'docs' }),
   skill('unknown', null),
 ].map(skill => ({ root, skill }));
-const ui = make(filteredRows, h, t, {}, 'search', '', { group: 'repo' }, 'user', (root, skill) => h('skill', { name: skill.name }), () => null, () => null, () => 'DSH', () => null, renderRepoBrandIconByUrl, key => key, () => {}, () => h('svg', {}), 'user', undefined, [root], () => h('div', { className: 'dssm-dir-view' }), {}, [], filteredRows, null);
+const ui = make(filteredRows, h, t, {}, 'search', '', { group: 'repo' }, 'user', (root, skill) => h('skill', { name: skill.name }), () => null, () => null, () => 'DSH', () => null, renderRepoBrandIconByUrl, key => key, () => {}, () => h('svg', {}), 'user', undefined, [root], () => h('div', { className: 'dssm-dir-view' }), {}, [], filteredRows, null, reactStub);
 const projectExpanded = {};
-const projectUI = make(filteredRows, h, t, projectExpanded, '', '', { group: 'repo' }, 'project', (root, skill) => h('skill', { name: skill.name }), () => null, () => null, () => 'DSH', () => null, renderRepoBrandIconByUrl, key => key, update => Object.assign(projectExpanded, update(projectExpanded)), () => h('svg', {}), 'project', 'D:/first', [root], () => h('div', { className: 'dssm-dir-view' }), {}, [], filteredRows, null);
+const projectUI = make(filteredRows, h, t, projectExpanded, '', '', { group: 'repo' }, 'project', (root, skill) => h('skill', { name: skill.name }), () => null, () => null, () => 'DSH', () => null, renderRepoBrandIconByUrl, key => key, update => Object.assign(projectExpanded, update(projectExpanded)), () => h('svg', {}), 'project', 'D:/first', [root], () => h('div', { className: 'dssm-dir-view' }), {}, [], filteredRows, null, reactStub);
 const pg = projectUI.collectProvenanceRoots()[0];
 flattenEarly(projectUI.renderProvenanceRoot(pg, 'D:/first')).find(node => node.type === 'button').props.onClick();
 assert.equal(flattenEarly(projectUI.renderProvenanceRoot(pg, 'D:/second')).find(node => node.type === 'button').props['aria-expanded'], true, '项目来源折叠状态不能跨工作区串用');
@@ -64,7 +79,7 @@ const classes = node => String(node?.props?.className || '').split(/\s+/);
 const defaultList = ui.renderList();
 assert.ok(flatten(defaultList).some(node => classes(node).includes('dssm-provenance')), 'filters.group=repo 时 renderList 必须调用仓库视图');
 
-const dirUI = make(filteredRows, h, t, {}, '', '', { group: '' }, 'user', (root, skill) => h('skill', { name: skill.name }), () => null, () => null, () => 'DSH', () => null, renderRepoBrandIconByUrl, key => key, () => {}, () => h('svg', {}), 'user', undefined, [root], () => h('div', { className: 'dssm-dir-view' }), {}, [], filteredRows, null);
+const dirUI = make(filteredRows, h, t, {}, '', '', { group: '' }, 'user', (root, skill) => h('skill', { name: skill.name }), () => null, () => null, () => 'DSH', () => null, renderRepoBrandIconByUrl, key => key, () => {}, () => h('svg', {}), 'user', undefined, [root], () => h('div', { className: 'dssm-dir-view' }), {}, [], filteredRows, null, reactStub);
 const dirRendered = dirUI.renderList();
 assert.ok(flatten(dirRendered).some(node => classes(node).includes('dssm-dir-view')), 'filters.group 为空时 renderList 渲染默认目录视图');
 assert.equal(flatten(dirRendered).some(node => classes(node).includes('dssm-provenance')), false, '默认视图不应包含仓库视图');
@@ -105,13 +120,17 @@ const skillFns = stripTypeScriptTypes(source.slice(skillStart, skillEnd) + sourc
 const safeStart = source.indexOf('      function safeProvenanceUrl(');
 const safeEnd = source.indexOf('      /** 第一层永远是来源目录', safeStart);
 const safeFn = stripTypeScriptTypes(source.slice(safeStart, safeEnd));
+const selStart = source.indexOf('    function canToggleSource(');
+const selEnd = source.indexOf('    // 先限制作用域和项目', selStart);
+const selFns = stripTypeScriptTypes(source.slice(selStart, selEnd));
 const makeSkill = new Function('env', `
   const { h, t, filters, windowOpen } = env;
   const window = { open: windowOpen || (() => {}) };
   const isSkillEnabled = () => true, busy = false, allRoots = [], draggingRef = { current: null };
   const moreIcon = () => null, SourceSelect = function SourceSelect() {}, SkillSwitch = function SkillSwitch() {};
   const renderSkillStatusIcon = () => null, renderLinkedNote = () => null, renderFallback = () => null, renderInvocationBadge = () => null, renderTokenBadge = () => null;
-  const iconButton = (label) => h('button', { 'aria-label': label }), strokeIcon = () => null, canToggleSource = () => true;
+  const iconButton = (label) => h('button', { 'aria-label': label }), strokeIcon = () => null;
+  ${selFns}
   ${safeFn}
   ${skillFns}
   return { renderSkill, sourceExtra };
@@ -148,6 +167,15 @@ assert.ok(flatten(sourceUI.sourceExtra(classifiedRoot, undefined, 'DSH')).some(n
 filteredRows.push({ root, skill: skill('identity-only', { identity: 'git:internal', repo: null, url: 'https://example.test/repo', kind: 'install', category: '' }) });
 const identityOnly = ui.collectProvenanceRoots()[0].repos.find(group => group.rows.some(row => row.skill.name === 'identity-only'));
 assert.equal(identityOnly.fallback, false, 'identity alone is known provenance');
+
+// 验证仓库视图使用真实辅助函数渲染按需徽章与提示（防 mock 漂移）
+const onDemandRoot = { key: 'workbuddy', path: '/wb/skills', toggleable: true, mutable: false, native: false, enabled: false, selectionCount: 2, unavailableSelectionCount: 1, categories: [] };
+const onDemandUI = make([], h, t, {}, '', '', { group: 'repo' }, 'user', () => null, () => null, () => null, () => 'WorkBuddy', () => null, renderRepoBrandIconByUrl, key => key, () => {}, () => h('svg', {}), 'user', undefined, [onDemandRoot], () => null, {}, [], [], null, reactStub);
+const onDemandGroups = onDemandUI.collectProvenanceRoots();
+assert.equal(onDemandGroups.length, 1, '仓库视图保留无技能但处于按需态的来源');
+const onDemandHeader = onDemandUI.renderProvenanceRoot(onDemandGroups[0]);
+assert.ok(flatten(onDemandHeader).some(node => classes(node).includes('dssm-source-ondemand')), '仓库视图渲染真实按需徽章');
+assert.ok(flatten(onDemandHeader).some(node => classes(node).includes('dssm-source-unavailable')), '仓库视图渲染真实暂不可用徽章');
 
 // 验证 matchSkillQuery / filterSkills 包含仓库名与仓库内目录 (P3-5 覆盖)
 const dictMatch = source.match(/var DICT\s*=\s*(\{[\s\S]*?\n    \});/);

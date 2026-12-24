@@ -705,7 +705,11 @@ async function projectSourceSafe(definition: SkillRoot) {
  * 从活动 Session cwd 推导项目技能根。只接受宿主上可解析的绝对目录，
  * 同一项目的多个 Session 会折叠到同一组稳定 key，避免跨 workspace 合并同名技能。
  */
-export async function projectRoots(projectCwds: string[] = [], diagnostics?: Diagnostic[]): Promise<SkillRoot[]> {
+export async function projectRoots(
+  projectCwds: string[] = [],
+  diagnostics?: Diagnostic[],
+  options?: { includeSelectionRoots?: boolean; policyResult?: PolicyResult },
+): Promise<SkillRoot[]> {
   const projects = new Map<string, {root: string; cwds: Set<string>}>();
   for (const cwd of Array.isArray(projectCwds) ? projectCwds : []) {
     const found = await nearestProjectRoot(cwd);
@@ -744,6 +748,9 @@ export async function projectRoots(projectCwds: string[] = [], diagnostics?: Dia
     projects.set(identity, existing);
   }
   const roots = [];
+  const selectionPolicy = options?.includeSelectionRoots
+    ? (options.policyResult ?? (await readManagerState()))
+    : undefined;
   for (const project of [...projects.values()].sort((a, b) =>
     a.root.localeCompare(b.root),
   )) {
@@ -770,7 +777,11 @@ export async function projectRoots(projectCwds: string[] = [], diagnostics?: Dia
       toggleable: true,
     }));
     for (const candidate of candidates) {
-      if (candidate.kind !== "project-dsh" && !(await lstatOrNull(candidate.path)))
+      if (
+        candidate.kind !== "project-dsh" &&
+        !(await lstatOrNull(candidate.path)) &&
+        !(selectionPolicy && activeSelectionSet(selectionPolicy, candidate).size > 0)
+      )
         continue;
       if (await projectSourceSafe(candidate)) roots.push(candidate);
     }
@@ -1374,6 +1385,9 @@ export async function setRootPath(
     (typeof value === "string" && value.trim() === "")
   ) {
     await writeRootPathOverrides(config, rootKey, null);
+    if (pathIdentity(current.path) !== pathIdentity(defaultPath)) {
+      await cleanupSourceSelection(rootKey);
+    }
     return { ok: true, root: { key: rootKey, path: defaultPath } };
   }
   if (typeof value !== "string")
@@ -1385,11 +1399,17 @@ export async function setRootPath(
   const requested = value.trim();
   if (pathIdentity(requested) === pathIdentity(defaultPath)) {
     await writeRootPathOverrides(config, rootKey, null);
+    if (pathIdentity(current.path) !== pathIdentity(defaultPath)) {
+      await cleanupSourceSelection(rootKey);
+    }
     return { ok: true, root: { key: rootKey, path: defaultPath } };
   }
   const checked = await validateSourceRootPath(requested, { excludeKey: rootKey });
   if (checked.ok === false) return checked;
   await writeRootPathOverrides(config, rootKey, checked.path);
+  if (pathIdentity(current.path) !== pathIdentity(checked.path)) {
+    await cleanupSourceSelection(rootKey);
+  }
   return { ok: true, root: { key: rootKey, path: checked.path, defaultPath } };
 }
 
@@ -1405,6 +1425,38 @@ function nextCustomSourceId(label: string, taken: Set<string>, prefix = CUSTOM_S
   return "";
 }
 
+async function cleanupSourceSelection(id: string) {
+  // 更改来源目录成功后清理旧目录绑定的按需选择；fail-closed，不可写时不覆写 state.json。
+  try {
+    const stateCheck = await readManagerState();
+    if (stateCheck.writable === false) return;
+    const raw = await fs.readFile(managerStatePath(), "utf8");
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      parsed.sourceSelections &&
+      typeof parsed.sourceSelections === "object" &&
+      !Array.isArray(parsed.sourceSelections) &&
+      Object.prototype.hasOwnProperty.call(parsed.sourceSelections, id)
+    ) {
+      delete parsed.sourceSelections[id];
+      if (Object.keys(parsed.sourceSelections).length === 0) {
+        delete parsed.sourceSelections;
+      }
+      await writeFileAtomically(managerStatePath(), `${JSON.stringify(parsed, null, 2)}\n`);
+    }
+  } catch (caught) {
+    // 容错处理：不阻断目录修改主操作，但记录非 ENOENT 异常，避免静默吞错。
+    const error = caught as CodedError;
+    if (error?.code === "ENOENT") return;
+    console.warn(
+      `[dsh-skills-manager] 清理来源按需选择失败 (${id}): ${error?.code || error?.message || String(caught)}`,
+    );
+  }
+}
+
 async function cleanupRemovedSourceState(id: string) {
   // 同步清理 state.json 原文档中该自定义来源的策略、分类与自定义备注，避免留下孤立数据。
   // 严格遵守 fail-closed 写门：若 state.json 存在但 schema 不可信（writable === false），不覆写用户文件。
@@ -1416,9 +1468,12 @@ async function cleanupRemovedSourceState(id: string) {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       let dirty = false;
-      for (const field of ["sources", "disabledSkills", "enabledSkills", "customNotes", "categories", "categoryMembers", "categoryOrder"] as const) {
-        if (parsed[field] && typeof parsed[field] === "object" && parsed[field][id] !== undefined) {
+      for (const field of ["sources", "disabledSkills", "enabledSkills", "sourceSelections", "customNotes", "categories", "categoryMembers", "categoryOrder"] as const) {
+        if (parsed[field] && typeof parsed[field] === "object" && !Array.isArray(parsed[field]) && Object.prototype.hasOwnProperty.call(parsed[field], id)) {
           delete parsed[field][id];
+          if (field === "sourceSelections" && Object.keys(parsed[field]).length === 0) {
+            delete parsed[field];
+          }
           dirty = true;
         }
       }
@@ -1426,8 +1481,13 @@ async function cleanupRemovedSourceState(id: string) {
         await writeFileAtomically(managerStatePath(), `${JSON.stringify(parsed, null, 2)}\n`);
       }
     }
-  } catch {
-    // 容错处理：不阻断来源移除主操作
+  } catch (caught) {
+    // 容错处理：不阻断来源移除主操作，但记录非 ENOENT 异常，避免静默吞错。
+    const error = caught as CodedError;
+    if (error?.code === "ENOENT") return;
+    console.warn(
+      `[dsh-skills-manager] 清理已移除来源状态失败 (${id}): ${error?.code || error?.message || String(caught)}`,
+    );
   }
 }
 
@@ -1601,6 +1661,9 @@ export async function updateCustomSource(key: unknown, patch: unknown, options?:
       position === index ? source : item,
     );
     await writeRootPathConfig(config, { projectCustomSources: next });
+    if (pathIdentity(current.path) !== pathIdentity(path)) {
+      await cleanupSourceSelection(id);
+    }
     return { ok: true as const, source };
   }
   const index = config.customSources.findIndex((item) => item.id === id);
@@ -1633,6 +1696,9 @@ export async function updateCustomSource(key: unknown, patch: unknown, options?:
     position === index ? source : item,
   );
   await writeRootPathConfig(config, { customSources: next });
+  if (pathIdentity(current.path) !== pathIdentity(path)) {
+    await cleanupSourceSelection(id);
+  }
   return { ok: true as const, source };
 }
 
@@ -2768,7 +2834,7 @@ function defaultManagerState(): ManagerState {
     disabledSkills[root.key] = [];
     enabledSkills[root.key] = [];
   }
-  return { version: 1, sources, disabledSkills, enabledSkills, entryLocation: "settings", sidebarEntry: false, categories: Object.create(null), categoryMembers: Object.create(null), categoryOrder: Object.create(null), customNotes: Object.create(null) };
+  return { version: 1, sources, disabledSkills, enabledSkills, sourceSelections: Object.create(null), entryLocation: "settings", sidebarEntry: false, categories: Object.create(null), categoryMembers: Object.create(null), categoryOrder: Object.create(null), customNotes: Object.create(null) };
 }
 
 function validStateSkillName(name: unknown): name is string {
@@ -2858,6 +2924,20 @@ function validManagerStateDocument(value: ManagerState) {
     const disabled = new Set(value.disabledSkills[key] || []);
     if ((enabledSkills[key] || []).some((name) => disabled.has(name)))
       return false;
+  }
+  if (value.sourceSelections !== undefined) {
+    if (!value.sourceSelections || typeof value.sourceSelections !== "object" || Array.isArray(value.sourceSelections)) return false;
+    for (const [key, record] of Object.entries(value.sourceSelections)) {
+      if (!record || typeof record !== "object" || Array.isArray(record)) return false;
+      const candidate = record as { rootPath?: unknown; names?: unknown };
+      if (typeof candidate.rootPath !== "string" || !candidate.rootPath.trim() || !isAbsolute(candidate.rootPath.trim())) return false;
+      if (!Array.isArray(candidate.names) || candidate.names.some((name) => !validStateSkillName(name))) return false;
+      const knownKey =
+        userRoots().some((root) => root.key === key && root.toggleable !== false && root.kind !== "project-dsh") ||
+        (isProjectRootKey(key) && !key.startsWith("project-dsh:")) ||
+        isCustomPresetPolicyKey(key);
+      if (!knownKey && (key.startsWith("project-dsh:") || isBuiltinPresetKey(key))) return false;
+    }
   }
   if (value.customNotes !== undefined) {
     if (!value.customNotes || typeof value.customNotes !== "object" || Array.isArray(value.customNotes)) return false;
@@ -2959,7 +3039,36 @@ function normalizeManagerState(value: ManagerState) {
   normalized.categoryMembers = normalizeCategoryMembers(value.categoryMembers, normalized.categories);
   normalized.categoryOrder = normalizeCategoryOrder(value.categoryOrder, normalized.categories);
   normalized.customNotes = normalizeCustomNotes(value.customNotes);
+  normalized.sourceSelections = normalizeSourceSelections(value.sourceSelections, normalized.sources);
   return normalized;
+}
+
+function isSelectableSourceKey(key: string) {
+  return (
+    userRoots().some((root) => root.key === key && root.toggleable !== false && root.kind !== "project-dsh") ||
+    (isProjectRootKey(key) && !key.startsWith("project-dsh:")) ||
+    isCustomPresetPolicyKey(key)
+  );
+}
+
+function normalizeSourceSelections(
+  value: ManagerState["sourceSelections"] | undefined,
+  sources: ManagerState["sources"],
+) {
+  const result: NonNullable<ManagerState["sourceSelections"]> = Object.create(null);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+  for (const [key, record] of Object.entries(value)) {
+    if (!isSelectableSourceKey(key)) continue;
+    // 常规启用来源上的残留选择在下次保存时丢弃；未打开工作区或非活动预设若未显式开启则保留合法记录。
+    if (sources[key] === true) continue;
+    if (!record || typeof record !== "object" || Array.isArray(record)) continue;
+    const rootPath = typeof record.rootPath === "string" ? record.rootPath.trim() : "";
+    if (!rootPath || !isAbsolute(rootPath) || !Array.isArray(record.names)) continue;
+    const names = [...new Set(record.names.filter(validStateSkillName))].sort();
+    if (!names.length) continue;
+    result[key] = { rootPath: resolve(rootPath), names };
+  }
+  return result;
 }
 
 const CATEGORY_NAME_MAX = 64;
@@ -3065,9 +3174,14 @@ export async function readManagerState(): Promise<PolicyResult> {
 
 async function writeManagerState(value: ManagerState) {
   await fs.mkdir(managerHomePath(), { recursive: true });
+  const normalized = normalizeManagerState(value);
+  const serialized: Partial<ManagerState> = { ...normalized };
+  if (!normalized.sourceSelections || Object.keys(normalized.sourceSelections).length === 0) {
+    delete serialized.sourceSelections;
+  }
   await writeFileAtomically(
     managerStatePath(),
-    `${JSON.stringify(normalizeManagerState(value), null, 2)}\n`,
+    `${JSON.stringify(serialized, null, 2)}\n`,
   );
 }
 
@@ -3086,8 +3200,81 @@ function managerSkillOverride(policy: ManagerState, rootKey: string, name: strin
   return undefined;
 }
 
-function effectiveSkillPolicy(policyResult: PolicyResult, root: SkillRoot, entry: SkillEntry): Policy {
+function canSelectSkillsWhileSourceOff(root: SkillRoot | null | undefined): boolean {
+  return !!(root && root.toggleable !== false && root.kind !== "project-dsh");
+}
+
+function activeSelectionSet(policyResult: PolicyResult, root: SkillRoot): Set<string> {
+  if (policyResult.writable === false || !canSelectSkillsWhileSourceOff(root)) {
+    return new Set();
+  }
+  if (policyResult.state.sources[root.key] !== false) {
+    return new Set();
+  }
+  const record = policyResult.state.sourceSelections?.[root.key];
+  if (!record || pathIdentity(record.rootPath) !== pathIdentity(root.path)) {
+    return new Set();
+  }
+  return new Set(record.names);
+}
+
+function buildSelectionSets(policyResult: PolicyResult, roots: readonly SkillRoot[]): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const root of roots) {
+    if (!map.has(root.key)) {
+      map.set(root.key, activeSelectionSet(policyResult, root));
+    }
+  }
+  return map;
+}
+
+function policyModeChangedError(): OperationError {
+  return {
+    ok: false,
+    code: "error.policy.modeChanged",
+    error: "来源状态已变化，请刷新后重试",
+  };
+}
+
+function effectiveSkillPolicy(
+  policyResult: PolicyResult,
+  root: SkillRoot,
+  entry: SkillEntry,
+  selectionSet?: ReadonlySet<string>,
+): Policy & { selectedWhileOff?: boolean } {
   const isReadonlyPreset = root.kind === "preset" && !root.toggleable;
+  const sourceNormallyEnabled =
+    isReadonlyPreset ||
+    root.kind === "project-dsh" ||
+    policyResult.state.sources[root.key] !== false;
+  const selectedWhileOff =
+    !isReadonlyPreset &&
+    policyResult.writable !== false &&
+    canSelectSkillsWhileSourceOff(root) &&
+    !sourceNormallyEnabled &&
+    (selectionSet ?? activeSelectionSet(policyResult, root)).has(entry.name);
+  if (selectedWhileOff) {
+    if (!entry.hasFrontmatter || !entry.loadable || !entry.invocationPolicyValid) {
+      // 已选但失效时保持关闭并允许撤销，不提升权限、不穿透来源关闭状态。
+      return {
+        override: undefined,
+        sourceEnabled: false,
+        modelInvocable: false,
+        userInvocable: false,
+        enabled: false,
+        selectedWhileOff: true,
+      };
+    }
+    // 来源关闭期间仅对该条目临时应用与手动启用相同的优先级，仍遵守文件声明的调用限制。
+    return {
+      override: true,
+      sourceEnabled: true,
+      modelInvocable: entry.modelInvocable,
+      userInvocable: entry.userInvocable,
+      enabled: true,
+      selectedWhileOff: true,
+    };
+  }
   const override = isReadonlyPreset
     ? undefined
     : managerSkillOverride(
@@ -3096,10 +3283,7 @@ function effectiveSkillPolicy(policyResult: PolicyResult, root: SkillRoot, entry
         entry.name,
         entry.policyAliases,
       );
-  const sourceEnabled =
-    isReadonlyPreset ||
-    root.kind === "project-dsh" ||
-    policyResult.state.sources[root.key] !== false;
+  const sourceEnabled = sourceNormallyEnabled;
   if ((!isReadonlyPreset && policyResult.writable === false) || !sourceEnabled || override === false) {
     return {
       override,
@@ -3168,13 +3352,19 @@ export async function setSidebarEntry(enabled: boolean): Promise<boolean> {
 export async function setSourceEnabled(key: string, enabled: boolean, log?: Log, options: ScopeOptions = {}) {
   let root = rootByKey(key);
   if (!root && isProjectRootKey(key) && !key.startsWith("project-dsh:"))
-    root = (await projectRoots(options.projectCwds)).find((item) => item.key === key);
+    root = (await projectRoots(options.projectCwds, undefined, { includeSelectionRoots: true })).find((item) => item.key === key);
   if (!root && options.presetRoots)
     root = options.presetRoots.find((item) => item.key === key);
   if (!root || root.kind === 'project-dsh' || !root.toggleable)
     return readonlyError("toggle");
   const current = await readManagerState();
   if (current.writable === false) return invalidManagerStateWrite();
+  if (enabled === true && activeSelectionSet(current, root).size > 0) {
+    return policyModeChangedError();
+  }
+  if (enabled !== true && current.state.sourceSelections && Object.prototype.hasOwnProperty.call(current.state.sourceSelections, root.key)) {
+    delete current.state.sourceSelections[root.key];
+  }
   current.state.sources[root.key] = enabled === true;
   await writeManagerState(current.state);
   if (log)
@@ -3316,12 +3506,21 @@ async function applyPolicySkillEnabled(definition: SkillRoot, name: string, enab
   return { root: definition.key, name, enabled: enabled === true };
 }
 
-async function setPolicySkillEnabled(root: RootInput, name: string, enabled: boolean, log?: Log) {
+async function setPolicySkillEnabled(
+  root: RootInput,
+  name: string,
+  enabled: boolean,
+  log?: Log,
+  options: { requireNormalSource?: boolean } = {},
+) {
   const definition = await checkedPolicyRootDefinition(root);
   if (definition && definition.ok === false) return definition;
   if (!definition) return readonlyError("toggle");
   const current = await readManagerState();
   if (current.writable === false) return invalidManagerStateWrite();
+  if (options.requireNormalSource && current.state.sources[definition.key] === false) {
+    return policyModeChangedError();
+  }
   const result = await applyPolicySkillEnabled(definition, name, enabled, current.state);
   if (result && result.ok === false) return result;
   await writeManagerState(current.state);
@@ -3338,6 +3537,107 @@ async function setPolicySkillEnabled(root: RootInput, name: string, enabled: boo
 /** enabled=true 恢复模型与 / 手动调用；false 同时停用两种调用入口。 */
 export async function setSkillEnabled(root: RootInput, name: string, enabled: boolean, log?: Log) {
   return setPolicySkillEnabled(root, name, enabled, log);
+}
+
+/** 仅允许在来源常规开启时更新常规启停列表，防止来源关闭后写入过期普通请求。 */
+export async function setSkillEnabledNormal(root: RootInput, name: string, enabled: boolean, log?: Log) {
+  return setPolicySkillEnabled(root, name, enabled, log, { requireNormalSource: true });
+}
+
+/** 仅在来源明确关闭时按需增删单项选择；不修改常规 enabledSkills / disabledSkills。 */
+export async function setSkillSelection(root: RootInput, name: string, enabled: boolean, log?: Log) {
+  const definition = await checkedPolicyRootDefinition(root);
+  if (definition && definition.ok === false) return definition;
+  if (!definition || !canSelectSkillsWhileSourceOff(definition)) return readonlyError("toggle");
+  if (!validStateSkillName(name)) {
+    return {
+      ok: false as const,
+      error: `技能不存在: ${name}`,
+      code: "error.skill.notFound",
+      params: { name },
+    };
+  }
+  const current = await readManagerState();
+  if (current.writable === false) return invalidManagerStateWrite();
+  if (current.state.sources[definition.key] !== false) {
+    return policyModeChangedError();
+  }
+  const selections =
+    current.state.sourceSelections || (current.state.sourceSelections = Object.create(null));
+  const resolvedRootPath = resolve(definition.path);
+  const existing = selections[definition.key];
+  const matchesRootPath =
+    !!existing && pathIdentity(existing.rootPath) === pathIdentity(resolvedRootPath);
+
+  if (!enabled) {
+    if (matchesRootPath) {
+      const names = existing.names.filter((item: string) => item !== name);
+      if (names.length !== existing.names.length) {
+        if (names.length > 0) {
+          selections[definition.key] = { rootPath: resolvedRootPath, names: [...new Set(names)].sort() };
+        } else {
+          delete selections[definition.key];
+        }
+        await writeManagerState(current.state);
+      }
+    }
+    if (log) {
+      log("selection-disable", `取消按需启用 ${definition.key}/${name}（本地选择，常规配置不变）`);
+    }
+    return { root: definition.key, name, enabled: false };
+  }
+
+  const entry = await visibleEntryForRoot(definition, name);
+  if (!entry) {
+    return {
+      ok: false as const,
+      error: `技能不存在: ${name}`,
+      code: "error.skill.notFound",
+      params: { name },
+    };
+  }
+  let summary;
+  try {
+    summary = entryOf(
+      name,
+      entry.kind,
+      entry.docPath,
+      parseSkillDoc(await fs.readFile(entry.realDocPath || entry.docPath, "utf8")),
+    );
+  } catch {
+    return {
+      ok: false as const,
+      error: `技能不存在: ${name}`,
+      code: "error.skill.notFound",
+      params: { name },
+    };
+  }
+  if (!summary.hasFrontmatter) {
+    return {
+      ok: false as const,
+      error: `技能缺少完整 frontmatter，无法启用: ${name}`,
+      code: "error.skill.noFrontmatter",
+      params: { name, action: "enable" },
+    };
+  }
+  if (!summary.loadable || !summary.invocationPolicyValid) {
+    return {
+      ok: false as const,
+      error: `技能结构不完整或调用策略无效，无法启用: ${name}`,
+      code: "error.skill.notLoadable",
+      params: { name, action: "enable" },
+    };
+  }
+  const nextNames = matchesRootPath ? [...existing.names, name] : [name];
+  selections[definition.key] = {
+    rootPath: resolvedRootPath,
+    names: [...new Set(nextNames)].sort(),
+  };
+  await writeManagerState(current.state);
+  if (log) {
+    log("selection-enable", `按需启用 ${definition.key}/${name}（本地选择，常规配置不变）`);
+  }
+  return { root: definition.key, name, enabled: true };
 }
 
 function categoryError(code: string, error: string, params?: Record<string, unknown>): OperationError {
@@ -5050,8 +5350,13 @@ export async function listProviderCandidates(options: ScopeOptions = {}) {
   const candidates = [];
   const user = userRoots();
   const userScans = await scanDeduplicatedRoots(user);
+  const userSelections = buildSelectionSets(policyResult, user);
   const items = user.flatMap((root) =>
-    userScans.get(root.key)!.entries.map((entry) => ({ root, entry, policy: effectiveSkillPolicy(policyResult, root, entry) })),
+    userScans.get(root.key)!.entries.map((entry) => ({
+      root,
+      entry,
+      policy: effectiveSkillPolicy(policyResult, root, entry, userSelections.get(root.key)),
+    })),
   );
   const cwd =
     options && typeof options.cwd === "string" ? options.cwd : undefined;
@@ -5059,7 +5364,10 @@ export async function listProviderCandidates(options: ScopeOptions = {}) {
     const roots = await projectRoots([cwd]);
     for (const root of roots) {
       const scanned = (await scanDeduplicatedRoots([root])).get(root.key)!;
-      for (const entry of scanned.entries) items.push({ root, entry, policy: effectiveSkillPolicy(policyResult, root, entry) });
+      const selectionSet = activeSelectionSet(policyResult, root);
+      for (const entry of scanned.entries) {
+        items.push({ root, entry, policy: effectiveSkillPolicy(policyResult, root, entry, selectionSet) });
+      }
     }
   }
   const activePresets = policyResult.writable === false
@@ -5070,8 +5378,9 @@ export async function listProviderCandidates(options: ScopeOptions = {}) {
     for (const root of activePresets) {
       const scanned = presetScans.get(root.key);
       if (!scanned) continue;
+      const selectionSet = activeSelectionSet(policyResult, root);
       for (const entry of scanned.entries) {
-        items.push({ root, entry, policy: effectiveSkillPolicy(policyResult, root, entry) });
+        items.push({ root, entry, policy: effectiveSkillPolicy(policyResult, root, entry, selectionSet) });
       }
     }
   }
@@ -5279,6 +5588,8 @@ export interface WorkspaceRow {
   skillCount: number;
   /** 是否登记了工作区级自定义来源（即使当前 0 技能也需保留管理入口）。 */
   hasCustomSources?: boolean;
+  /** 是否存在当前匹配配置目录的按需技能选择（即使当前 0 技能也需保留清空入口）。 */
+  hasSkillSelections?: boolean;
 }
 
 /**
@@ -5290,6 +5601,8 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
     ? registered.filter((item): item is string => typeof item === "string" && isAbsolute(item))
     : [];
   const rows = new Map<string, WorkspaceRow & { roots: SkillRoot[] }>();
+  // 折叠列表只读取一次管理状态，按来源键及当前配置目录匹配按需选择。
+  const policyResult = await readManagerState();
   // 直接依据配置判断自定义来源登记状态，避免路径因配置漂移被安全过滤后丢失管理入口。
   const configuredCustomSources = loadRootPathConfig().projectCustomSources;
   for (const path of paths) {
@@ -5297,7 +5610,7 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
     if (!found || !found.root) {
       const key = `missing:${pathIdentity(path)}`;
       if (!rows.has(key))
-        rows.set(key, { name: basename(path) || path, path, registeredPaths: [path], available: false, errorCode: found?.code, skillCount: 0, hasCustomSources: false, roots: [] });
+        rows.set(key, { name: basename(path) || path, path, registeredPaths: [path], available: false, errorCode: found?.code, skillCount: 0, hasCustomSources: false, hasSkillSelections: false, roots: [] });
       continue;
     }
     const key = pathIdentity(found.root);
@@ -5306,7 +5619,7 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
       if (!existing.registeredPaths.some((item) => sameWorkspace(item, path))) existing.registeredPaths.push(path);
       continue;
     }
-    const roots = await projectRoots([found.cwd]);
+    const roots = await projectRoots([found.cwd], undefined, { includeSelectionRoots: true, policyResult });
     rows.set(key, {
       name: basename(found.root) || found.root,
       path: found.root,
@@ -5315,6 +5628,9 @@ export async function listWorkspaces(registered: unknown): Promise<WorkspaceRow[
       available: true,
       skillCount: 0,
       hasCustomSources: configuredCustomSources.some((item) => pathIdentity(item.projectRoot) === key),
+      hasSkillSelections:
+        policyResult.writable !== false &&
+        roots.some((root) => activeSelectionSet(policyResult, root).size > 0),
       roots,
     });
   }
@@ -5358,15 +5674,15 @@ export async function workspaceSkills(workspace: unknown, registered: unknown) {
 export async function state(options: ScopeOptions = {}) {
   const user = userRoots();
   const userScans = await scanDeduplicatedRoots(user);
+  const policyResult = await readManagerState();
   const projectWarnings: Diagnostic[] = [];
-  const scoped = await projectRoots(options.projectCwds, projectWarnings);
+  const scoped = await projectRoots(options.projectCwds, projectWarnings, { includeSelectionRoots: true, policyResult });
   const orphanedProjectCustomSources = await findOrphanProjectCustomSources(
     options.registeredWorkspaces,
     scoped.map((item) => item.projectRoot || "").filter(Boolean),
   );
   const presets = options.presetRoots || [];
   const presetScans = presets.length > 0 ? await scanDeduplicatedRoots(presets) : new Map();
-  const policyResult = await readManagerState();
   const trash = await listTrash();
   const result = {
     roots: [] as RootView[],
@@ -5397,8 +5713,9 @@ export async function state(options: ScopeOptions = {}) {
         : (root.kind === "preset" ? presetScans.get(root.key) : userScans.get(root.key))!;
     if (!scanResult) continue;
     const { exists, entries, truncated } = scanResult;
-    // 即使项目 .dsh/skills 尚不存在，也要把可写根返回给创建表单；自定义目录不存在也要保留以便改回或移除；只读内置项目根按实际存在性展示。
-    if (root.scope === "project" && !exists && root.kind !== "project-dsh" && !root.custom)
+    const selectionSet = activeSelectionSet(policyResult, root);
+    // 即使项目 .dsh/skills 尚不存在，也要把可写根返回给创建表单；自定义目录不存在或仍有按需选择时也要保留以便管理或清空；只读内置项目根按实际存在性展示。
+    if (root.scope === "project" && !exists && root.kind !== "project-dsh" && !root.custom && selectionSet.size === 0)
       continue;
     if (truncated)
       result.warnings.push({
@@ -5415,7 +5732,7 @@ export async function state(options: ScopeOptions = {}) {
       });
     const skills: SkillView[] = [];
     for (const e of entries) {
-      const policy = effectiveSkillPolicy(policyResult, root, e);
+      const policy = effectiveSkillPolicy(policyResult, root, e, selectionSet);
       const managerEnabled =
         policyResult.writable !== false &&
         policy.sourceEnabled &&
@@ -5447,6 +5764,7 @@ export async function state(options: ScopeOptions = {}) {
         categoryId: policyResult.state.categoryMembers[root.key]?.[e.name] || null,
         customNote: policyResult.state.customNotes?.[root.key]?.[e.name] || null,
         linked: e.linked === true,
+        ...(policy.selectedWhileOff ? { selectedWhileOff: true } : {}),
       });
       all.push({
         root,
@@ -5455,6 +5773,19 @@ export async function state(options: ScopeOptions = {}) {
         policy,
         view: skills[skills.length - 1],
       });
+    }
+    const supportsSelection = canSelectSkillsWhileSourceOff(root) && policyResult.writable !== false;
+    let selectionMeta: { selectionCount?: number; unavailableSelectionCount?: number } = {};
+    if (supportsSelection) {
+      const entryByName = new Map<string, SkillEntry>(entries.map((item: SkillEntry) => [item.name, item]));
+      let unavailableSelectionCount = 0;
+      for (const selectedName of selectionSet) {
+        const matched = entryByName.get(selectedName);
+        if (!matched || !matched.hasFrontmatter || !matched.loadable || !matched.invocationPolicyValid) {
+          unavailableSelectionCount++;
+        }
+      }
+      selectionMeta = { selectionCount: selectionSet.size, unavailableSelectionCount };
     }
     result.roots.push({
       key: root.key,
@@ -5487,6 +5818,7 @@ export async function state(options: ScopeOptions = {}) {
           : policyResult.writable !== false &&
             (root.kind === "project-dsh" ||
               policyResult.state.sources[root.key] !== false),
+      ...selectionMeta,
       skills,
       categories: policyResult.state.categories[root.key] || [],
       categoryOrder: policyResult.state.categoryOrder[root.key] || {},

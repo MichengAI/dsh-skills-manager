@@ -206,10 +206,13 @@ assert.ok(skillStart >= 0 && skillEnd > skillStart, 'renderSkill 必须存在');
 const safeStart = source.indexOf('      function safeProvenanceUrl(');
 const safeEnd = source.indexOf('      /** 第一层永远是来源目录', safeStart);
 const safeFnBlock = stripTypeScriptTypes(source.slice(safeStart, safeEnd));
+const selStart = source.indexOf('    function canToggleSource(');
+const selEnd = source.indexOf('    // 先限制作用域和项目', selStart);
+const selFnsBlock = stripTypeScriptTypes(source.slice(selStart, selEnd));
 const skillBlock = stripTypeScriptTypes(source.slice(skillStart, skillEnd));
 const makeRenderSkill = new Function(
   'h', 't', 'isSkillEnabled', 'renderInvocationBadge', 'renderTokenBadge', 'renderSkillStatusIcon', 'SkillSwitch', 'renderLinkedNote', 'renderFallback', 'SourceSelect', 'moreIcon', 'busy', 'filters', 'allRoots', 'draggingRef', 'post', 'openDetail', 'setSkillNoteText', 'setModal', 'rootDisplayName',
-  safeFnBlock + '\n' + skillBlock + '\nreturn renderSkill;'
+  selFnsBlock + '\n' + safeFnBlock + '\n' + skillBlock + '\nreturn renderSkill;'
 );
 
 const fakeRoot = { key: 'dsh', toggleable: true, mutable: true, enabled: true, categories: [] };

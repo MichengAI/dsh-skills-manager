@@ -13,6 +13,8 @@ import { appendFile, rename, rm, stat, realpath } from "node:fs/promises";
 import {
   state,
   setSkillEnabled,
+  setSkillEnabledNormal,
+  setSkillSelection,
   setSourceEnabled,
   createCategory,
   renameCategory,
@@ -641,10 +643,10 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     ...(presetRoots ? { presetRoots } : {}),
   });
   const requestRoot = async (key: string, cwds?: string[], sessionId?: string | null) => {
-    if (cwds) return (await projectRoots(cwds)).find((root) => root.key === key);
+    if (cwds) return (await projectRoots(cwds, undefined, { includeSelectionRoots: true })).find((root) => root.key === key);
     const user = findUserRoot(key);
     if (user) return user;
-    const project = (await projectRoots(projectOptions(sessionId).projectCwds)).find((root) => root.key === key);
+    const project = (await projectRoots(projectOptions(sessionId).projectCwds, undefined, { includeSelectionRoots: true })).find((root) => root.key === key);
     if (project) return project;
     const presets = await getPresetRootsCached(ctx);
     const hit = presets.find((root) => root.key === key);
@@ -1068,12 +1070,30 @@ function apply(ctx: HostContext, config?: PluginConfig) {
     {
       path: `${API_PREFIX}/enable`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, async (b, scope) => setSkillEnabled(await requestRoot(String(b.root || "dsh"), scope?.projectCwds, req.headers.get("x-dsh-skills-session")), String(b.name || ""), true, log), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, async (b, scope) => {
+        const policyMode = b.policyMode;
+        if (policyMode !== undefined && policyMode !== "normal" && policyMode !== "selection") {
+          return { ok: false, code: "error.policy.invalidMode", error: "无效的策略模式" };
+        }
+        const root = await requestRoot(String(b.root || "dsh"), scope?.projectCwds, req.headers.get("x-dsh-skills-session"));
+        if (policyMode === "selection") return setSkillSelection(root, String(b.name || ""), true, log);
+        if (policyMode === "normal") return setSkillEnabledNormal(root, String(b.name || ""), true, log);
+        return setSkillEnabled(root, String(b.name || ""), true, log);
+      }, { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/disable`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, async (b, scope) => setSkillEnabled(await requestRoot(String(b.root || "dsh"), scope?.projectCwds, req.headers.get("x-dsh-skills-session")), String(b.name || ""), false, log), { afterSuccess: afterWrite }),
+      fetch: (req) => handlePost(req, async (b, scope) => {
+        const policyMode = b.policyMode;
+        if (policyMode !== undefined && policyMode !== "normal" && policyMode !== "selection") {
+          return { ok: false, code: "error.policy.invalidMode", error: "无效的策略模式" };
+        }
+        const root = await requestRoot(String(b.root || "dsh"), scope?.projectCwds, req.headers.get("x-dsh-skills-session"));
+        if (policyMode === "selection") return setSkillSelection(root, String(b.name || ""), false, log);
+        if (policyMode === "normal") return setSkillEnabledNormal(root, String(b.name || ""), false, log);
+        return setSkillEnabled(root, String(b.name || ""), false, log);
+      }, { afterSuccess: afterWrite }),
     },
     {
       path: `${API_PREFIX}/source-enable`,
@@ -1570,4 +1590,4 @@ function apply(ctx: HostContext, config?: PluginConfig) {
 export { activeSessionCwds, apply, inject, name, notifyChatCatalog, registerAgentSkillProviders };
 
 /** 请求体由各业务入口现有校验解析，此类型只声明路由转交的字段。 */
-type RequestBody = CreateInput & UploadInput & SkillRequest & RepositoryInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: unknown; enabled?: boolean; location?: string; category?: string; targetName?: string; targetId?: string; position?: "before" | "after"; direction?: "asc" | "desc"; catalog?: string; skillId?: string; owner?: string; slug?: string; path?: unknown; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string; version?: string; token?: string; overwrite?: boolean; rollback?: boolean};
+type RequestBody = CreateInput & UploadInput & SkillRequest & RepositoryInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: unknown; enabled?: boolean; policyMode?: unknown; location?: string; category?: string; targetName?: string; targetId?: string; position?: "before" | "after"; direction?: "asc" | "desc"; catalog?: string; skillId?: string; owner?: string; slug?: string; path?: unknown; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string; version?: string; token?: string; overwrite?: boolean; rollback?: boolean};

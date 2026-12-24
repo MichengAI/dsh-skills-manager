@@ -94,11 +94,17 @@ export interface SkillCategory {
 }
 export type EntryLocation = "both" | "sidebar" | "settings";
 
+export interface SourceSelection {
+    rootPath: string;
+    names: string[];
+}
 export interface ManagerState {
     version: number;
     sources: Record<string, boolean>;
     disabledSkills: Record<string, string[]>;
     enabledSkills: Record<string, string[]>;
+    /** 来源关闭期间的按需手动选择；仅保留有选择且未常规启用的来源记录。 */
+    sourceSelections?: Record<string, SourceSelection>;
     /** 功能入口展示位置。默认 "settings"。 */
     entryLocation?: EntryLocation;
     /** 是否在左侧全局侧边栏显示技能直达入口。默认 false。 */
@@ -166,6 +172,8 @@ export interface SkillView extends Omit<SkillEntry, 'docPath' | 'entryPath' | 'r
     customNote?: string | null;
     /** 可写根里的顶层目录链接。详情和启停可用，删除与覆盖不可用。 */
     linked?: boolean;
+    /** 来源关闭期间被手动按需选中（独立于是否被更高优先级副本覆盖）。 */
+    selectedWhileOff?: boolean;
 }
 export interface RootView extends SkillRoot {
     exists: boolean;
@@ -176,6 +184,10 @@ export interface RootView extends SkillRoot {
     categoryOrder?: Record<string, string[]>;
     /** 该来源当前使用 roots.json 里的自定义目录。 */
     overridden?: boolean;
+    /** 支持按需启用且策略可写的来源才返回（无选择也返回 0）。缺字段表示旧后端不支持新交互。 */
+    selectionCount?: number;
+    /** 已选但当前目录不可用或不符合加载条件的条目数。 */
+    unavailableSelectionCount?: number;
 }
 export interface SkillItem {
     root: SkillRoot;
