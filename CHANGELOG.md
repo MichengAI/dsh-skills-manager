@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.24] - 2026-12-24
+
+### On-Demand Skill Selection While a Source Is Disabled
+
+- **Enable individual skills without turning on the entire source**: when a source (such as WorkBuddy with dozens of skills) is turned off, you can now toggle individual skills on directly. The source header displays an **On-demand · N selected** badge with contextual hints, while unselected and newly added skills remain off and other plugins' same-name skills are not blocked (#123, thanks @WYCisme).
+- **Clear selections and restore your previous configuration**: turning the source switch off while in on-demand mode clears the current selections without overwriting your previous per-skill settings, and turning it back on restores that configuration. Turning off the last selected skill also returns the source to the closed state.
+- **Consistent behavior across views and safe cleanup**: on-demand badges, hints, and counts stay consistent across source-folder, repository, and project views, and search or status filters do not alter the total selected count. Invalid or non-loadable skills cannot be newly selected; if a selected skill becomes unavailable or a project source directory is removed, the entry stays available so you can uncheck or clear it, and recreating the directory does not silently revive old selections.
+- **Narrow-screen multilingual layout and error feedback**: wrapped source headers on narrow panes so Chinese, English, and Russian on-demand badges remain fully visible without clipping or crowding the toggle switch, aligned mode hints with skill titles, refreshed state automatically after server or network failures without replaying requests, and added status/alert accessibility roles to main panel feedback.
+
 ## [1.5.23] - 2026-12-24
 
 ### DeepSeek Harness 0.4.0-alpha.1 & 0.3.0-rc.5 Compatibility
