@@ -248,18 +248,59 @@ function notifyChatCatalog(ctx: HostContext, invalidateSkills?: () => void) {
   }
 }
 
+const workspaceEnvWarnings = new WeakMap<HostContext, Map<string, string>>();
+
 /**
  * 读取宿主登记的工作区路径。服务缺失、方法缺失或抛错都返回 undefined，
  * 由 resolveWorkspaceTarget 统一拒绝写项目，用户目录写入不受影响。
+ * 兼容 0.4.0-alpha.1（Workspace 移除 path/status，改为 defaultEnvironmentId + environments.mainDirectory）
+ * 与 0.2.x/0.3.x（直接读取 item.path / item.cwd）。
  */
 function registeredWorkspacePaths(ctx: HostContext): string[] | undefined {
   try {
     const registry = typeof ctx.get === "function" ? ctx.get("workspaceRegistry") : undefined;
     if (!registry || typeof registry.list !== "function") return undefined;
-    return [...registry.list()].flatMap((item) => {
-      const path = item?.path ?? item?.cwd;
-      return typeof path === "string" && path.trim() ? [path.trim()] : [];
-    });
+    const environments = registry.environments;
+    const mainDirectory = typeof environments?.mainDirectory === "function"
+      ? environments.mainDirectory.bind(environments)
+      : undefined;
+    let warned = workspaceEnvWarnings.get(ctx);
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for (const item of registry.list()) {
+      let path: unknown;
+      let envFailed = false;
+      const rawEnvId = item?.defaultEnvironmentId;
+      const envId = typeof rawEnvId === "string" ? rawEnvId.trim() : "";
+      if (mainDirectory && envId) {
+        try {
+          path = mainDirectory(envId);
+          warned?.delete(envId);
+        } catch (err) {
+          envFailed = true;
+          const reason = String(err);
+          if (warned?.get(envId) !== reason) {
+            if (!warned) {
+              warned = new Map();
+              workspaceEnvWarnings.set(ctx, warned);
+            }
+            warned.set(envId, reason);
+            ctx.logger?.warn?.(`skills-manager: resolve workspace environment ${envId} failed: ${reason}`);
+          }
+        }
+      }
+      if (!envFailed && (typeof path !== "string" || !path.trim())) {
+        path = item?.path ?? item?.cwd;
+      }
+      if (typeof path === "string") {
+        const trimmed = path.trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          paths.push(trimmed);
+        }
+      }
+    }
+    return paths;
   } catch {
     return undefined;
   }

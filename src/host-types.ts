@@ -23,9 +23,12 @@ interface Session {
         agentPreset?: string;
     };
 }
-/** 宿主登记的工作区；只读 list，字段名在各版本里可能是 path 或 cwd。 */
+/** 宿主登记的工作区；只读 list，0.4.0 起通过 environments.mainDirectory 读取主目录，旧版兼容 path/cwd。 */
 interface WorkspaceRegistry {
-    list?: () => Iterable<{ id?: unknown; path?: unknown; cwd?: unknown; title?: unknown }>;
+    list?: () => Iterable<{ id?: unknown; defaultEnvironmentId?: unknown; path?: unknown; cwd?: unknown; title?: unknown }>;
+    environments?: {
+        mainDirectory?: (id: string) => unknown;
+    };
 }
 interface Sessions {
     list: () => Session[];

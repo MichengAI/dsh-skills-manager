@@ -42,12 +42,15 @@ let registered = [
   { id: "d", title: "ghost", path: ghost },
   { id: "e", title: "api", path: subOnlyDir },
 ];
+let environments = undefined;
+const warnings = [];
 const { connection, handler } = createTestFetchBridge();
 apply({
   connection,
+  logger: { warn(message) { warnings.push(String(message)); } },
   effect(register) { return register(); },
   skills: { registerProvider() { return () => {}; } },
-  get(name) { return name === "workspaceRegistry" ? { list: () => registered } : undefined; },
+  get(name) { return name === "workspaceRegistry" ? { list: () => registered, ...(environments ? { environments } : {}) } : undefined; },
 });
 const server = createServer(handler);
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -167,7 +170,81 @@ try {
   response = await post("/delete", { workspace: join(temporary, "work", "unregistered"), root: root.key, name: "global-skill" });
   assert.equal(response.status, 400, "未登记工作区不能删除");
 
-  console.log("工作区列表：折叠行轻量、按项目展开、合并子目录、失效路径、登记校验与项目内启停均通过");
+  // 8. 兼容 DSH 0.4.0-alpha.1：Workspace 实体移除 path/status，改为 defaultEnvironmentId + environments.mainDirectory。
+  const envDirs = new Map([
+    ["env-git", `  ${gitProject}  `],
+    ["env-plain", plain],
+  ]);
+  const mainDirectoryCalls = [];
+  registered = [
+    { id: "v3-a", title: "git-project", defaultEnvironmentId: "  env-git  " },
+    { id: "v3-a-dup", title: "git-project-dup", defaultEnvironmentId: "env-git" },
+    { id: "v3-b", title: "plain", defaultEnvironmentId: "env-plain" },
+    { id: "v3-broken", title: "broken", defaultEnvironmentId: "env-missing", path: ghost },
+    { id: "v3-fallback", title: "fallback", defaultEnvironmentId: "env-empty", path: subOnlyDir },
+    { id: "v3-blank-id", title: "blank-id", defaultEnvironmentId: "   " },
+    { id: "v3-nonstring-id", title: "nonstring-id", defaultEnvironmentId: 123 },
+    { id: "v3-nonstring-ret", title: "nonstring-ret", defaultEnvironmentId: "env-nonstring" },
+    { id: "v3-promise-ret", title: "promise-ret", defaultEnvironmentId: "env-promise" },
+    { id: "v3-relative-ret", title: "relative-ret", defaultEnvironmentId: "env-relative" },
+  ];
+  environments = {
+    mainDirectory(id) {
+      mainDirectoryCalls.push(id);
+      if (typeof id === "string" && !id.trim()) throw new Error("BLANK_ENV_ID_SHOULD_NOT_BE_CALLED");
+      if (id === "env-missing") throw new Error("ENVIRONMENT_UNKNOWN");
+      if (id === "env-empty") return "   ";
+      if (id === "env-nonstring") return 42;
+      if (id === "env-promise") return Promise.resolve(gitProject);
+      if (id === "env-relative") return "relative/path";
+      return envDirs.get(id);
+    },
+  };
+  warnings.length = 0;
+  const v3List = await get("/workspaces");
+  assert.deepEqual(
+    v3List.items.map((item) => resolve(item.projectRoot ?? item.path)).sort(),
+    [resolve(gitProject), resolve(plain), resolve(subOnlyRoot)].sort(),
+    "0.4.0-alpha.1 environments.mainDirectory 应正确解析并跳过异常项（不回退旧 path）、空返回回退旧 path",
+  );
+  assert.equal(mainDirectoryCalls.includes("   "), false, "空白 defaultEnvironmentId 不应调用 mainDirectory");
+  assert.equal(mainDirectoryCalls.includes("  env-git  "), false, "带首尾空白的 defaultEnvironmentId 必须 trim 后传给 mainDirectory");
+  assert.equal(mainDirectoryCalls.includes("env-git"), true, "带首尾空白的有效 defaultEnvironmentId 应按 trim 后值查询");
+  assert.equal(warnings.length, 1, "mainDirectory 抛错必须记录诊断告警");
+  assert.match(warnings[0], /env-missing/);
+  assert.match(warnings[0], /ENVIRONMENT_UNKNOWN/);
+  // 同一错误连续请求不应重复刷日志（P3-1）。
+  await get("/workspaces");
+  assert.equal(warnings.length, 1, "相同 envId 与错误原因应去重告警");
+  // 环境恢复后清除去重状态，下次再报错仍可告警。
+  const brokenEnv = environments.mainDirectory;
+  environments = {
+    mainDirectory(id) {
+      if (id === "env-missing") return plain;
+      return brokenEnv(id);
+    },
+  };
+  await get("/workspaces");
+  environments = { mainDirectory: brokenEnv };
+  await get("/workspaces");
+  assert.equal(warnings.length, 2, "环境恢复后再次抛错应重新记录告警");
+  const v3Detail = await post("/workspace-skills", { workspace: plain });
+  assert.equal(v3Detail.status, 200, "经 environments.mainDirectory 解析的工作区可正常展开");
+  assert.equal((await v3Detail.json()).data.project.root, resolve(plain));
+  // environments.mainDirectory 存在且返回有效值时应优先于旧 path 字段。
+  registered = [
+    { id: "v3-pref", title: "prefer-env", defaultEnvironmentId: "env-plain", path: gitProject },
+  ];
+  const v3PrefList = await get("/workspaces");
+  assert.deepEqual(v3PrefList.items.map((item) => resolve(item.projectRoot)), [resolve(plain)]);
+  // environments 存在但 mainDirectory 非函数时回退旧 cwd/path；纯 cwd 老形状可用。
+  environments = {};
+  registered = [{ id: "legacy-cwd", title: "cwd-only", cwd: plain }];
+  const legacyCwdList = await get("/workspaces");
+  assert.deepEqual(legacyCwdList.items.map((item) => resolve(item.projectRoot)), [resolve(plain)]);
+  environments = undefined;
+
+  console.log("工作区列表：折叠行轻量、按项目展开、合并子目录、失效路径、登记校验、0.4.0 environments 兼容与项目内启停均通过");
 } finally {
   server.close();
   await rm(temporary, { recursive: true, force: true });

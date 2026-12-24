@@ -3,12 +3,18 @@ export const inject = ["webServer", "skills", "agents", "agentPresets"];
 
 export function apply(ctx) {
     let handle;
+    let workspaceRegistered = false;
     ctx.effect(() =>
         ctx.webServer.register({
             kind: "prefix",
             path: "/__skills-manager-compat",
             async handler(_req, res) {
                 try {
+                    const workspaceRegistry = typeof ctx.get === "function" ? ctx.get("workspaceRegistry") : undefined;
+                    if (!workspaceRegistered && workspaceRegistry && typeof workspaceRegistry.create === "function") {
+                        await workspaceRegistry.create(process.cwd(), "compat-workspace");
+                        workspaceRegistered = true;
+                    }
                     if (!handle) {
                         const create = () =>
                             ctx.agents.create({
@@ -44,6 +50,7 @@ export function apply(ctx) {
                         JSON.stringify({
                             list,
                             skill,
+                            workspaceRegistryReady: workspaceRegistered,
                             local: await registry.get("compat-local", options),
                             scoped: await registry.get("compat-scoped", options),
                             installed: await registry.get("repo-slash", options),

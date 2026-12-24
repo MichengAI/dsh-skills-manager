@@ -512,6 +512,27 @@ try {
   const managerState = JSON.parse(await readFile(join(env.DSH_HOME, "skills-manager", "state.json"), "utf8"));
   assert(managerState.enabledSkills.dsh.includes("repo-slash"), "仓库安装写入 enabledSkills");
   report.checks.push("仓库安装写入启用策略，真实 Agent 斜杠目录可发现并读取");
+  assert.equal(snapshot.workspaceRegistryReady, true, "兼容探针应成功登记真实工作区");
+  const wsList = await request("/api/michengai/dsh-skills-manager/workspaces");
+  assert.equal(wsList.ok, true);
+  let matchedWorkspace;
+  for (const item of wsList.data.items || []) {
+    if (await sameExistingPath(item.projectRoot, workspace)) {
+      matchedWorkspace = item;
+      break;
+    }
+  }
+  assert(matchedWorkspace, "真实宿主 /workspaces 应返回已登记工作区");
+  const wsDetail = await request("/api/michengai/dsh-skills-manager/workspace-skills", {
+    workspace: matchedWorkspace.registeredPaths[0],
+  });
+  assert.equal(wsDetail.ok, true);
+  assert.equal(await sameExistingPath(wsDetail.data.project.root, workspace), true, "真实宿主 /workspace-skills 应定位到正确项目根");
+  assert(
+    wsDetail.data.roots.some((r) => r.kind === "project-dsh" && r.skills.some((s) => s.name === "compat-scoped")),
+    "真实宿主 /workspace-skills 应列出项目技能 compat-scoped",
+  );
+  report.checks.push("真实宿主 workspaceRegistry、/workspaces 与 /workspace-skills 读取通过");
   report.passed = true;
   await writeFile(
     join(sandbox, "result.json"),
