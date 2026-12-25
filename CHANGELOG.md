@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.25] - 2026-12-25
+
+### Single-Skill ClawHub Updates & Unknown Version Reconciliation
+
+- **Check and update individual ClawHub skills from the skill list**: in **Global skills** and **Project skills**, ClawHub-installed skills now show a **Check for updates** action in the row **More** menu. Clicking it checks only that skill, opens the update preview dialog right on the current list, and refreshes the list afterward without switching tabs or leaving stale messages behind (#125, thanks @KunCheng-He).
+- **Reconcile legacy ClawHub records missing a version number**: when an older install has a saved file baseline and its current files already match the target version, the verification dialog now explains that only the version record is missing and offers **Mark as up to date** to record the version without replacing files or creating a backup (#125).
+- **Clearer version status and empty-diff dialogs**: unrecorded ClawHub versions now display **Version unrecorded** with a **Verify version** action instead of misleading update arrows; already up-to-date skills show a direct notice without opening an empty preview; and legacy installs missing a file baseline that already match the target package show a clear single-version notice with only a **Close** button instead of a disabled replacement action (#125).
+
 ## [1.5.24] - 2026-12-24
 
 ### On-Demand Skill Selection While a Source Is Disabled
