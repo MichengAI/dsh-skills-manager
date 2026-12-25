@@ -51,6 +51,7 @@ export const repositoryLocales = {
     "repo.catalog.current": "已是最新",
     "repo.catalog.localModifiedTag": "本地已修改",
     "repo.catalog.legacyBaselineWarning": "历史安装记录缺少原始文件基线，无法自动判断是否改过本地文件；确认后将先完整备份当前目录再替换。",
+    "repo.catalog.legacyBaselineNoChanges": "历史安装记录缺少原始文件基线，无法自动判断是否改过本地文件；当前文件内容已与目标包一致，无需替换。",
     "repo.catalog.checkFailed": "检查失败",
     "repo.catalog.changelog": "更新说明",
     "error.catalog.handoff": "该技能由外部 GitHub 分发，暂不支持市场包在线更新。",
@@ -115,6 +116,7 @@ export const repositoryLocales = {
     "repo.catalog.current": "Up to date",
     "repo.catalog.localModifiedTag": "Locally modified",
     "repo.catalog.legacyBaselineWarning": "This legacy install has no original file baseline, so local edits cannot be detected automatically. Confirming backs up the current directory before replacing it.",
+    "repo.catalog.legacyBaselineNoChanges": "This legacy install has no original file baseline, so local edits cannot be detected automatically. Current files already match the target package, so no replacement is needed.",
     "repo.catalog.checkFailed": "Check failed",
     "repo.catalog.changelog": "Release notes",
     "error.catalog.handoff": "This skill is distributed via external GitHub and cannot be updated as a ClawHub package.",
@@ -179,6 +181,7 @@ export const repositoryLocales = {
     "repo.catalog.current": "Актуальная версия",
     "repo.catalog.localModifiedTag": "Изменён локально",
     "repo.catalog.legacyBaselineWarning": "Для этой старой установки отсутствует исходный снимок файлов, поэтому локальные изменения нельзя определить автоматически. Перед заменой текущий каталог будет полностью сохранён в резервную копию.",
+    "repo.catalog.legacyBaselineNoChanges": "Для этой старой установки отсутствует исходный снимок файлов, поэтому локальные изменения нельзя определить автоматически. Текущие файлы уже совпадают с целевым пакетом, замена не требуется.",
     "repo.catalog.checkFailed": "Ошибка проверки",
     "repo.catalog.changelog": "Описание изменений",
     "error.catalog.handoff": "Этот навык распространяется через внешний GitHub и не поддерживает онлайн-обновление пакетом ClawHub.",
@@ -1960,13 +1963,16 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
         const isRollback = modal.type === "catalog-rollback";
         const d = modal.detail;
         const canMarkCurrent = !isRollback && d.canMarkCurrent === true && !!d.toVersion;
-        const alreadyCurrent = !isRollback && !canMarkCurrent && !d.localModified && d.changes.length === 0 && d.fromVersion !== null && d.fromVersion === d.toVersion;
-        const versionLine = alreadyCurrent
+        const noChangesUpdate = !isRollback && !canMarkCurrent && d.changes.length === 0;
+        const alreadyCurrent = noChangesUpdate && !d.localModified && d.fromVersion !== null && d.fromVersion === d.toVersion;
+        const sameVersionNoChanges = noChangesUpdate && d.fromVersion !== null && d.fromVersion === d.toVersion;
+        const legacyNoBaseline = d.hasBaseline !== undefined ? !d.hasBaseline : (modal.copy.localModified === undefined && d.localModified);
+        const legacyNoBaselineNoChanges = noChangesUpdate && legacyNoBaseline;
+        const versionLine = sameVersionNoChanges
           ? "v" + d.toVersion
           : !isRollback && d.fromVersion === null && d.toVersion
             ? t("repo.catalog.noVersionCompare", { version: d.toVersion })
             : (d.fromVersion ? "v" + d.fromVersion : t("repo.catalog.unknownVersion")) + " → " + (d.toVersion ? "v" + d.toVersion : t("repo.catalog.unknownVersion"));
-        const legacyNoBaseline = d.hasBaseline !== undefined ? !d.hasBaseline : (modal.copy.localModified === undefined && d.localModified);
         body = h("div", { className: "dssm-repo-panel", "aria-busy": busy },
           h("div", { className: "dssm-name" }, modal.copy.name),
           h("div", { className: "dssm-repo-metadata" }, catalogCopyName(modal.copy)),
@@ -1976,12 +1982,12 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
             ? h("p", { className: "dssm-feedback", role: "status" }, t("repo.catalog.markCurrentHint", { version: d.toVersion! }))
             : h(react.Fragment, null,
                 d.fromVersion === null && !isRollback ? h("p", { className: "dssm-note" }, t("repo.catalog.unknownVersionHint")) : null,
-                d.localModified ? h("p", { className: "dssm-feedback dssm-warning", role: "alert" }, t(legacyNoBaseline ? "repo.catalog.legacyBaselineWarning" : "repo.modified")) : null,
-                d.changes.length ? h("ul", { style: { maxHeight: "240px", overflow: "auto", overflowWrap: "anywhere", paddingLeft: "20px" } }, d.changes.map(change => h("li", { key: change.path }, t("repo." + (change.kind === "modified" ? "modifiedFile" : change.kind)) + " · " + change.path))) : h("p", alreadyCurrent ? { className: "dssm-feedback", role: "status" } : null, t(alreadyCurrent ? "repo.catalog.alreadyCurrentHint" : "repo.noChanges"))),
+                d.localModified ? h("p", { className: "dssm-feedback dssm-warning", role: "alert" }, t(legacyNoBaselineNoChanges ? "repo.catalog.legacyBaselineNoChanges" : legacyNoBaseline ? "repo.catalog.legacyBaselineWarning" : "repo.modified")) : null,
+                d.changes.length ? h("ul", { style: { maxHeight: "240px", overflow: "auto", overflowWrap: "anywhere", paddingLeft: "20px" } }, d.changes.map(change => h("li", { key: change.path }, t("repo." + (change.kind === "modified" ? "modifiedFile" : change.kind)) + " · " + change.path))) : legacyNoBaselineNoChanges ? null : h("p", alreadyCurrent ? { className: "dssm-feedback", role: "status" } : null, t(alreadyCurrent ? "repo.catalog.alreadyCurrentHint" : "repo.noChanges"))),
           busy ? h("div", { role: "status" }, t(canMarkCurrent ? "repo.catalog.markCurrentProgress" : "repo.updateProgress")) : null, feedbackNode);
         footer = canMarkCurrent
           ? h(react.Fragment, null, button("repo.cancel", close), button("repo.catalog.confirmMarkCurrent", confirmCatalogVersion, false, busy))
-          : alreadyCurrent
+          : noChangesUpdate
             ? button("repo.close", close)
             : h(react.Fragment, null, button("repo.cancel", close), button(d.localModified ? "repo.overwrite" : isRollback ? "repo.confirmRollback" : "repo.confirmUpdate", confirmCatalogUpdate, false, busy || !d.changes.length));
       }
@@ -2075,7 +2081,7 @@ export function createRepositoryUI({ react, Modal, Input, Button, Checkbox, Sour
           return (async () => {
             locked.current = true;
             setBusy(true);
-            if (activeRef.current) setFeedback(null);
+            setFeedback(null);
             try {
               const result = await api("/catalog/check-updates", { method: "POST", headers, body: JSON.stringify({ id: source.id }) });
               if (!mounted.current) return;

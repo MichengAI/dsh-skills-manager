@@ -1767,6 +1767,34 @@ assert.ok(deletedCopyLeads.some(text => text.includes("repo.scope.preset · dele
     assert.equal(footerButtons.length, 1, "alreadyCurrent 兜底弹窗 footer 仅保留关闭按钮");
     assert.equal(textOf(footerButtons[0]), chT("repo.close"), "唯一按钮应为关闭");
   }
+
+  // G. 无基线 + 同版本 + 零文件差异时，不得自相矛盾地提示「确认后将先备份再替换」或渲染禁用确认按钮
+  {
+    const { render } = makeHarness(async (path) => {
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/nb-same"], catalogCopies: [{ id: "clawhub:acme/nb-same", name: "nb-same", installedRoot: "dsh", canUninstall: true, version: "1.0.0", canRollback: false }], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (String(path).startsWith("/clawhub/list")) return { items: [], nextCursor: null };
+      if (path === "/catalog/preview-update") {
+        return { token: "nb-same-tok", fromVersion: "1.0.0", toVersion: "1.0.0", localModified: true, hasBaseline: false, canMarkCurrent: false, changes: [], rollback: false };
+      }
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(true);
+    all().find(n => n.props.className?.includes("dssm-subsource-btn") && textOf(n).includes("ClawHub")).props.onClick();
+    await render(true);
+    const revBtn = all().find(n => (n.type === "button" || n.type === Button) && String(n.props["aria-label"] || "").includes("nb-same") && String(n.props["aria-label"] || "").includes(chT("repo.review")));
+    await revBtn.props.onClick();
+    await render(true);
+    const nbSameModal = all().find(n => n.type === "modal");
+    assert.ok(nbSameModal, "应打开无基线零差异预览弹窗");
+    assert.equal(textOf(nbSameModal).includes("v1.0.0 → v1.0.0"), false, "无基线同版本零差异弹窗不得显示 v1.0.0 → v1.0.0");
+    assert.ok(textOf(nbSameModal).includes("v1.0.0"), "无基线同版本零差异弹窗应显示单版本号");
+    assert.ok(textOf(nbSameModal).includes(chT("repo.catalog.legacyBaselineNoChanges")), "应提示缺少基线且当前文件已一致、无需替换");
+    assert.equal(textOf(nbSameModal).includes(chT("repo.catalog.legacyBaselineWarning")), false, "不得提示确认后将先备份再替换");
+    const footerButtons = nodes(nbSameModal.props.footer).filter(n => n.type === "button" || n.type === Button);
+    assert.equal(footerButtons.length, 1, "无基线零差异弹窗 footer 仅保留关闭按钮");
+    assert.equal(textOf(footerButtons[0]), chT("repo.close"), "唯一按钮应为关闭");
+  }
 }
 repos.splice(0, repos.length, ...prevReposSnapshot);
 installRoots = prevRootsSnapshot;
