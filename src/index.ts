@@ -658,13 +658,22 @@ function apply(ctx: HostContext, config?: PluginConfig) {
   };
 
   const attachSources = async <T extends { roots: RootView[]; warnings: Diagnostic[] }>(snapshot: T) => {
-    try {
-      const sources = await repositories.sources();
+    let sources: Awaited<ReturnType<typeof repositories.sources>> | undefined;
+    let catalogSources: Awaited<ReturnType<typeof repositories.catalogSources>> | undefined;
+    try { sources = await repositories.sources(); }
+    catch (caught) { const error = caught as CodedError; snapshot.warnings.push({ code: "error.repo.state", error: error.message }); }
+    try { catalogSources = await repositories.catalogSources(); }
+    catch (caught) { const error = caught as CodedError; snapshot.warnings.push({ code: "error.repo.state", error: error.message }); }
+    if (sources || catalogSources) {
       for (const root of snapshot.roots) {
         const realRoot = await realpath(root.path).catch(() => root.path);
-        for (const skill of root.skills || []) skill.installSource = sources[installationSourceKey(realRoot, skill.name)] ?? null;
+        for (const skill of root.skills || []) {
+          const key = installationSourceKey(realRoot, skill.name);
+          if (sources) skill.installSource = sources[key] ?? null;
+          if (catalogSources) skill.catalogSource = catalogSources[key] ?? null;
+        }
       }
-    } catch (caught) { const error = caught as CodedError; snapshot.warnings.push({ code: "error.repo.state", error: error.message }); }
+    }
     try { await attachProvenance(snapshot); }
     catch (caught) { const error = caught as CodedError; snapshot.warnings.push({ code: "error.repo.state", error: error.message }); }
     return snapshot;
@@ -993,6 +1002,26 @@ function apply(ctx: HostContext, config?: PluginConfig) {
           return repositories.updateCatalog({ id: b.id, name: b.name, root: b.root, workspace: typeof b.workspace === "string" ? b.workspace : undefined, token: b.token, overwrite: b.overwrite === true }, pack);
         });
       }, { queued: false, afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/catalog/confirm-version`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b, _scope, request) => {
+        const parsed = parseClawHubCatalogId(b.id);
+        if (!parsed) throw Object.assign(new Error("仅支持更新已安装的 ClawHub 技能"), { statusCode: 400, code: "error.catalog.identity" });
+        const version = parseClawHubVersion(b.version);
+        if (!version) throw Object.assign(new Error("确认版本必须指定有效的目标版本号"), { statusCode: 400, code: "error.catalog.identity" });
+        const pack = await loadCatalogPackage({ catalog: "clawhub", owner: parsed.owner, slug: parsed.slug, version }, fetch, request?.signal);
+        if (request?.signal?.aborted) {
+          throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
+        }
+        return enqueueMutation(() => {
+          if (request?.signal?.aborted) {
+            throw Object.assign(new Error("目录技能请求已取消"), { statusCode: 499, code: "error.catalog.cancelled" });
+          }
+          return repositories.confirmCatalogVersion({ id: b.id, name: b.name, root: b.root, workspace: typeof b.workspace === "string" ? b.workspace : undefined, token: b.token }, pack);
+        });
+      }, { queued: false }),
     },
     {
       path: `${API_PREFIX}/catalog/rollback`,

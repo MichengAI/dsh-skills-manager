@@ -12,7 +12,7 @@ export type Detail = Success<Awaited<ReturnType<typeof skillDetail>>>;
 export type TrashItem = Awaited<ReturnType<typeof listTrash>>[number];
 type Manager = ReturnType<typeof createRepositoryManager>;
 export type RepositoryRoutes = {
-    [K in keyof Manager as K extends 'sources' | 'list' | 'restoreTrash' | 'rememberCatalogInstall' | 'forgetCatalogInstall' | 'installCatalog' | 'previewCatalogUpdate' | 'updateCatalog' | 'rollbackCatalog' | 'trashSkill' | 'permanentlyDeleteTrash' ? never : `/repositories/${K}`]: Awaited<ReturnType<Manager[K]>>;
+    [K in keyof Manager as K extends 'sources' | 'catalogSources' | 'list' | 'restoreTrash' | 'rememberCatalogInstall' | 'forgetCatalogInstall' | 'installCatalog' | 'previewCatalogUpdate' | 'updateCatalog' | 'confirmCatalogVersion' | 'rollbackCatalog' | 'trashSkill' | 'permanentlyDeleteTrash' ? never : `/repositories/${K}`]: Awaited<ReturnType<Manager[K]>>;
 };
 export type ClawHubUpdateItem = {
     id: string;
@@ -33,6 +33,8 @@ export type ClawHubPreviewResult = {
     fromVersion: string | null;
     toVersion: string | null;
     localModified: boolean;
+    hasBaseline?: boolean;
+    canMarkCurrent?: boolean;
     changes: { path: string; kind: string }[];
     rollback: boolean;
     changelog?: string;
@@ -50,6 +52,7 @@ export type ApiRoutes = RepositoryRoutes & Record<SkillsShSearchPath, SkillsShSe
     '/catalog/check-updates': { items: ClawHubUpdateItem[] };
     '/catalog/preview-update': ClawHubPreviewResult;
     '/catalog/update': { name: string; version: string | null };
+    '/catalog/confirm-version': { name: string; version: string | null; canRollback: boolean };
     '/catalog/rollback': { name: string; version: string | null };
     '/detail': Detail;
     '/root-path': { ok: true; root: { key: string; path: string; defaultPath?: string } };

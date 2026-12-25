@@ -1,10 +1,10 @@
-import type { Archive, FileDigest, Repository, RepositoryInput, RepositorySkill, RepositoryState, InstallRecord, CatalogInstallRecord, SkillRequest, Log, CodedError, MutationOptions, SkillRoot, RepositoryRoot } from "./types.js";
+import type { Archive, FileDigest, Repository, RepositoryInput, RepositorySkill, RepositoryState, InstallRecord, CatalogInstallRecord, CatalogSource, SkillRequest, Log, CodedError, MutationOptions, SkillRoot, RepositoryRoot } from "./types.js";
 // 公开 GitHub 仓库目录：直连归档下载服务、固定内容快照安装，不执行仓库代码。
 import { promises as fs } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { managerHomePath, resolveWorkspaceTarget, repositoryDestinations, trashRootPath, listTrash, restoreTrash as restoreSkillTrash, permanentlyDeleteTrash, parseSkillDoc, importUploadedSkill, withStagedUpload, deleteSkill, isSafeDeleteFailure, setSkillEnabled, readManagerState, state, createWorkspaceIndex, renameWithRetry, type indexRegisteredWorkspaces } from "./core.js";
-import { createRepositoryUpdater, fileIndex, signature, readSkillTree, repositoryInstallRoot, recordInstallRoot, selectInstallRecord, isRepositoryRootKey, safeDirectory, changesBetween } from "./repository-updates.js";
+import { createRepositoryUpdater, fileIndex, signature, readSkillTree, repositoryInstallRoot, recordInstallRoot, selectInstallRecord, isRepositoryRootKey, safeDirectory, changesBetween, installationSourceKey } from "./repository-updates.js";
 import { parseGitUrl, fetchGitRepository, probeGitRemote, abortedRepoFailure } from "./repository-git.js";
 import { githubSlugOf, type StarsSource } from "./repository-stars.js";
 import { estimateTokens, truncateCatalogDescription } from "./token-count.js";
@@ -634,8 +634,11 @@ export function createRepositoryManager({
       next = loaded.nextFiles;
       if (includeArchive) entries = loaded.stagedEntries;
     }
-    const localModified = record.files?.length ? signature(current) !== signature(record.files) : true;
+    const hasBaseline = Array.isArray(record.files) && record.files.length > 0;
+    const localModified = hasBaseline ? signature(current) !== signature(record.files!) : true;
     const fromVersion = record.version ?? null;
+    const changes = changesBetween(current, next);
+    const canMarkCurrent = !rollback && hasBaseline && !localModified && changes.length === 0 && fromVersion === null && toVersion !== null;
     const token = hash(JSON.stringify({
       kind: "catalog",
       id: record.id,
@@ -648,7 +651,7 @@ export function createRepositoryManager({
       next,
       rollback,
     }));
-    return { data, record, root, target, entries, next, current, token, fromVersion, toVersion, localModified, rollback, changes: changesBetween(current, next) };
+    return { data, record, root, target, entries, next, current, token, fromVersion, toVersion, localModified, hasBaseline, canMarkCurrent, rollback, changes };
   }
   async function replaceCatalog(
     input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; token?: unknown; overwrite?: boolean; rollback?: boolean },
@@ -853,10 +856,58 @@ export function createRepositoryManager({
         fromVersion: plan.fromVersion,
         toVersion: plan.toVersion,
         localModified: plan.localModified,
+        hasBaseline: plan.hasBaseline,
+        canMarkCurrent: plan.canMarkCurrent,
         changes: plan.changes,
         rollback: plan.rollback,
       };
     }),
+    confirmCatalogVersion: (
+      input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; token?: unknown },
+      pack: import("./types.js").UploadInput & { version?: string },
+    ) => serialize(async () => {
+      const plan = await prepareCatalog({ ...input, rollback: false }, pack, false);
+      if (typeof input.token !== "string" || input.token !== plan.token) throw failure("文件或版本已变化，请重新预览", "error.catalog.stalePreview");
+      if (!plan.hasBaseline) throw failure("历史安装记录缺少原始文件基线，无法仅标记版本，请使用备份并更新", "error.catalog.noBaseline");
+      if (plan.localModified) throw failure("存在本地修改，无法仅标记版本，请使用备份并替换", "error.catalog.localModified");
+      if (plan.fromVersion !== null || plan.toVersion === null) throw failure("仅支持为缺少版本记录的副本补齐已核验版本", "error.catalog.markInvalid");
+      if (plan.changes.length > 0) throw failure("文件内容与目标版本不一致，请使用备份并更新", "error.catalog.markMismatch");
+      // 写回前复验本地文件未被并发编辑。
+      if (signature(fileIndex(await readSkillTree(plan.target))) !== signature(plan.current)) throw failure("本地文件已变化，请重新预览", "error.catalog.stalePreview");
+      const recordIndex = plan.data.catalogInstalls?.indexOf(plan.record) ?? -1;
+      if (recordIndex === -1 || !plan.data.catalogInstalls) throw failure("未找到可更新的 ClawHub 安装记录", "error.catalog.notFound");
+      plan.data.catalogInstalls[recordIndex] = { ...plan.record, version: plan.toVersion };
+      await write(plan.data);
+      return { name: plan.record.name, version: plan.toVersion, canRollback: !!plan.record.backup };
+    }),
+    catalogSources: async (): Promise<Record<string, CatalogSource>> => {
+      const data = await read();
+      const result: Record<string, CatalogSource> = Object.create(null);
+      const seen = new Set<string>();
+      const presetRoots = await fetchPresetRoots();
+      const index = createWorkspaceIndex(registeredWorkspaces?.(), { onBuild: onWorkspaceIndexBuild });
+      for (const record of catalogRecords(data).filter(item => item.id.startsWith("clawhub:") && item.root && item.complete !== false && !item.trashId)) {
+        try {
+          const root = await recordInstallRoot(record, index.registered, record.workspace === undefined ? undefined : await index.load(), presetRoots);
+          const realRoot = await fs.realpath(root.path);
+          const key = installationSourceKey(realRoot, record.name);
+          if (seen.has(key)) {
+            delete result[key];
+            continue;
+          }
+          seen.add(key);
+          result[key] = {
+            id: record.id,
+            name: record.name,
+            root: record.root || "dsh",
+            ...(record.workspace !== undefined ? { workspace: record.workspace } : {}),
+            ...(record.version ? { version: record.version } : {}),
+            canRollback: !!record.backup,
+          };
+        } catch { /* 失效、缺失或未登记项目的记录不能挂到任何同名技能上。 */ }
+      }
+      return result;
+    },
     updateCatalog: (
       input: { id?: unknown; name?: unknown; root?: unknown; workspace?: string; token?: unknown; overwrite?: boolean },
       pack: import("./types.js").UploadInput & { version?: string },

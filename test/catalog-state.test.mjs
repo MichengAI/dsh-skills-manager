@@ -329,4 +329,175 @@ try {
     await writeFile(statePath, JSON.stringify(data), "utf8");
     await rm(dir, { recursive: true, force: true });
   });
+  await test("ClawHub 无版本号但有 files 基线且内容一致时可仅标记版本，不建备份且保留 canRollback", async () => {
+    const manager = createRepositoryManager();
+    const id = "clawhub:acme/mark-current";
+    const name = "mark-current";
+    const v1 = "---\nname: mark-current\ndescription: v1 desc\n---\n\nSame body.\n";
+    const pack = (md, version) => ({
+      name,
+      ...(version ? { version } : {}),
+      entries: [{ path: "SKILL.md", data: Buffer.from(md, "utf8").toString("base64") }],
+    });
+    const skillDir = join(process.env.DSH_HOME, "skills", name);
+    const backupRoot = join(process.env.DSH_HOME, "skills-manager", "repository-backups");
+    const listBackups = async () => {
+      try {
+        const { readdir } = await import("node:fs/promises");
+        return (await readdir(backupRoot)).sort();
+      } catch { return []; }
+    };
+    await manager.installCatalog(id, pack(v1), { root: "dsh" });
+    const backupsBefore = await listBackups();
+
+    // 预览：无 version + 有 files 基线 + 未改动 + 与目标包一致 => canMarkCurrent = true
+    const preview = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v1, "1.0.0"));
+    assert.equal(preview.fromVersion, null);
+    assert.equal(preview.toVersion, "1.0.0");
+    assert.equal(preview.hasBaseline, true);
+    assert.equal(preview.localModified, false);
+    assert.deepEqual(preview.changes, []);
+    assert.equal(preview.canMarkCurrent, true);
+
+    // 并发/过期 token 必须拒绝并返回专用错误码
+    await assert.rejects(
+      manager.confirmCatalogVersion({ id, name, root: "dsh", token: "stale-token" }, pack(v1, "1.0.0")),
+      err => err.code === "error.catalog.stalePreview",
+    );
+
+    // 目标内容不一致（changes.length > 0）必须拒绝并返回专用错误码
+    const v2 = "---\nname: mark-current\ndescription: v2 desc\n---\n\nChanged body.\n";
+    await assert.rejects(
+      manager.confirmCatalogVersion({ id, name, root: "dsh", token: preview.token }, pack(v2, "1.0.0")),
+      err => err.code === "error.catalog.stalePreview",
+    );
+    const v2Preview = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v2, "1.0.0"));
+    assert.equal(v2Preview.canMarkCurrent, false);
+    await assert.rejects(
+      manager.confirmCatalogVersion({ id, name, root: "dsh", token: v2Preview.token }, pack(v2, "1.0.0")),
+      err => err.code === "error.catalog.markMismatch",
+    );
+
+    // 执行标记：不修改文件、不创建备份、仅写回 version、保持 canRollback = false
+    const confirmed = await manager.confirmCatalogVersion({ id, name, root: "dsh", token: preview.token }, pack(v1, "1.0.0"));
+    assert.equal(confirmed.version, "1.0.0");
+    assert.equal(confirmed.canRollback, false);
+    assert.equal(await readFile(join(skillDir, "SKILL.md"), "utf8"), v1);
+    assert.deepEqual(await listBackups(), backupsBefore, "仅标记版本不得创建备份目录");
+    const listed = (await manager.list()).catalogCopies.find(c => c.id === id && c.installedRoot === "dsh");
+    assert.equal(listed?.version, "1.0.0");
+    assert.equal(listed?.canRollback, false, "原无备份时标记后 canRollback 仍必须为 false");
+
+    // 已有版本号的副本不得再次通过 confirmCatalogVersion 覆写
+    const alreadyVerPreview = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v1, "1.0.9"));
+    assert.equal(alreadyVerPreview.canMarkCurrent, false);
+    await assert.rejects(
+      manager.confirmCatalogVersion({ id, name, root: "dsh", token: alreadyVerPreview.token }, pack(v1, "1.0.9")),
+      err => err.code === "error.catalog.markInvalid",
+    );
+
+    // 已有 backup 的无版本号记录：标记后保留 canRollback = true
+    const dataWithBackup = await stored();
+    const rec = dataWithBackup.catalogInstalls.find(r => typeof r !== "string" && r.id === id);
+    const fakeBackupKey = "11111111-1111-4111-8111-111111111111";
+    rec.backup = { key: fakeBackupKey, fingerprint: "0".repeat(64), files: [{ path: "SKILL.md", hash: "0".repeat(64) }] };
+    delete rec.version;
+    await writeFile(statePath, JSON.stringify(dataWithBackup), "utf8");
+    const pWithBackup = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v1, "1.0.1"));
+    assert.equal(pWithBackup.canMarkCurrent, true);
+    const cWithBackup = await manager.confirmCatalogVersion({ id, name, root: "dsh", token: pWithBackup.token }, pack(v1, "1.0.1"));
+    assert.equal(cWithBackup.canRollback, true);
+    const afterBackupRec = (await stored()).catalogInstalls.find(r => typeof r !== "string" && r.id === id);
+    assert.equal(afterBackupRec.backup?.key, fakeBackupKey, "仅标记版本不得改动已有 backup");
+
+    // 磁盘并发修改后必须拒绝标记
+    await writeFile(statePath, JSON.stringify(await stored().then(d => {
+      const target = d.catalogInstalls.find(r => typeof r !== "string" && r.id === id);
+      delete target.version;
+      delete target.backup;
+      return d;
+    })), "utf8");
+    const pBeforeEdit = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v1, "1.0.2"));
+    assert.equal(pBeforeEdit.canMarkCurrent, true);
+    await writeFile(join(skillDir, "SKILL.md"), v1 + "\nlocal edit\n", "utf8");
+    const pAfterEdit = await manager.previewCatalogUpdate({ id, name, root: "dsh" }, pack(v1, "1.0.2"));
+    assert.equal(pAfterEdit.localModified, true);
+    assert.equal(pAfterEdit.canMarkCurrent, false);
+    await assert.rejects(
+      manager.confirmCatalogVersion({ id, name, root: "dsh", token: pBeforeEdit.token }, pack(v1, "1.0.2")),
+      err => err.code === "error.catalog.stalePreview",
+    );
+    await assert.rejects(
+      manager.confirmCatalogVersion({ id, name, root: "dsh", token: pAfterEdit.token }, pack(v1, "1.0.2")),
+      err => err.code === "error.catalog.localModified",
+    );
+
+    // 无 files 基线的历史记录必须拒绝标记并返回 error.catalog.noBaseline
+    const noBaseId = "clawhub:acme/no-baseline";
+    const noBaseName = "no-baseline";
+    const noBaseDir = join(process.env.DSH_HOME, "skills", noBaseName);
+    await mkdir(noBaseDir, { recursive: true });
+    const noBaseDoc = "---\nname: no-baseline\ndescription: d\n---\n\nb\n";
+    await writeFile(join(noBaseDir, "SKILL.md"), noBaseDoc, "utf8");
+    const noBaseData = await stored();
+    noBaseData.catalogInstalls.push({ id: noBaseId, name: noBaseName, root: "dsh", complete: true });
+    await writeFile(statePath, JSON.stringify(noBaseData), "utf8");
+    const noBasePreview = await manager.previewCatalogUpdate(
+      { id: noBaseId, name: noBaseName, root: "dsh" },
+      { name: noBaseName, version: "1.0.0", entries: [{ path: "SKILL.md", data: Buffer.from(noBaseDoc, "utf8").toString("base64") }] },
+    );
+    assert.equal(noBasePreview.hasBaseline, false);
+    assert.equal(noBasePreview.canMarkCurrent, false);
+    await assert.rejects(
+      manager.confirmCatalogVersion(
+        { id: noBaseId, name: noBaseName, root: "dsh", token: noBasePreview.token },
+        { name: noBaseName, version: "1.0.0", entries: [{ path: "SKILL.md", data: Buffer.from(noBaseDoc, "utf8").toString("base64") }] },
+      ),
+      err => err.code === "error.catalog.noBaseline",
+    );
+
+    // catalogSources 严格排除 skillsh、重复同键、回收站、complete: false 与未登记工作区记录
+    const csFixtureDirs = [];
+    const makeSkillDir = async (relRoot, skillName) => {
+      const target = join(relRoot, skillName);
+      await mkdir(target, { recursive: true });
+      await writeFile(join(target, "SKILL.md"), `---\nname: ${skillName}\ndescription: d\n---\n\nb\n`, "utf8");
+      csFixtureDirs.push(target);
+    };
+    const dshSkillsDir = join(process.env.DSH_HOME, "skills");
+    const unregWs = join(sandbox, "unregistered-ws");
+    await mkdir(join(unregWs, ".git"), { recursive: true });
+    await makeSkillDir(dshSkillsDir, "cs-skillsh");
+    await makeSkillDir(dshSkillsDir, "cs-dup");
+    await makeSkillDir(dshSkillsDir, "cs-trash");
+    await makeSkillDir(dshSkillsDir, "cs-incomplete");
+    await makeSkillDir(join(unregWs, ".dsh", "skills"), "cs-unreg");
+    const prevState = await stored();
+    const csData = structuredClone(prevState);
+    const validHash = createHash("sha256").update("x").digest("hex");
+    csData.catalogInstalls.push(
+      { id: "skillsh:acme/cs-skillsh", name: "cs-skillsh", root: "dsh", complete: true },
+      { id: "clawhub:acme/cs-dup-a", name: "cs-dup", root: "dsh", complete: true },
+      { id: "clawhub:acme/cs-dup-b", name: "cs-dup", root: "dsh", complete: true },
+      { id: "clawhub:acme/cs-trash", name: "cs-trash", root: "dsh", complete: true, trashId: "1-00000000-0000-4000-8000-000000000000" },
+      { id: "clawhub:acme/cs-incomplete", name: "cs-incomplete", root: "dsh", complete: false, files: [{ path: "SKILL.md", hash: validHash }] },
+      { id: "clawhub:acme/cs-unreg", name: "cs-unreg", root: "dsh", workspace: unregWs, complete: true },
+    );
+    await writeFile(statePath, JSON.stringify(csData), "utf8");
+    const cs = await manager.catalogSources();
+    const gs = await manager.sources();
+    const csValues = Object.values(cs);
+    assert.ok(csValues.some(item => item.id === id && item.name === name && item.root === "dsh"), "catalogSources 应包含有效 ClawHub 副本");
+    assert.equal(Object.values(gs).some(item => item.id === id), false, "Git sources() 不得包含 ClawHub 记录");
+    for (const excludedName of ["cs-skillsh", "cs-dup", "cs-trash", "cs-incomplete", "cs-unreg"]) {
+      assert.equal(csValues.some(item => item.name === excludedName), false, `catalogSources 必须排除 ${excludedName}`);
+    }
+    assert.equal(csValues.some(item => item.id.startsWith("skillsh:")), false, "catalogSources 不得包含非 ClawHub 目录记录");
+
+    await writeFile(statePath, JSON.stringify(prevState), "utf8");
+    for (const d of csFixtureDirs) await rm(d, { recursive: true, force: true });
+    await rm(unregWs, { recursive: true, force: true });
+    await rm(skillDir, { recursive: true, force: true });
+    await rm(noBaseDir, { recursive: true, force: true });
+  });
 } finally { await rm(sandbox, { recursive: true, force: true }); }

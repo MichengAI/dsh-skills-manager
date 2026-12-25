@@ -165,6 +165,8 @@ export interface SkillView extends Omit<SkillEntry, 'docPath' | 'entryPath' | 'r
         scope: string;
     };
     installSource?: InstallSource | null;
+    /** ClawHub 目录技能轻量来源标识；独立于 Git 的 installSource。 */
+    catalogSource?: CatalogSource | null;
     /** 来源证据；`/state` 与 `/workspace-skills` 都会返回，缺失表示尚未挂载。 */
     provenance?: SkillProvenance | null;
     categoryId?: string | null;
@@ -249,6 +251,15 @@ export interface InstallSource extends RepositorySource {
     id: string;
     path: string;
     commit: string | null;
+}
+/** 已安装 ClawHub 副本的轻量来源标识，供列表菜单发起单技能更新检查。 */
+export interface CatalogSource {
+    id: string;
+    name: string;
+    root: RepositoryRoot;
+    workspace?: string;
+    version?: string;
+    canRollback?: boolean;
 }
 export interface InstallRecord {
     /** Missing in legacy records: defaults to DSH. */

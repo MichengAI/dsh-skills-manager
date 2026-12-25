@@ -442,6 +442,106 @@ try {
     await rm(join(process.env.DSH_HOME, "skills", "hub-route-demo"), { recursive: true, force: true });
     await rm(brokenDir, { recursive: true, force: true });
   });
+  await test("ClawHub 未知版本仅标记最新路由与 attachSources catalogSource 挂接", async () => {
+    const v1 = "---\nname: hub-mark-route\ndescription: v1\n---\n\nbody v1\n";
+    const v2 = "---\nname: hub-mark-route\ndescription: v2\n---\n\nbody v2\n";
+    clawhubSkills.set("acme/hub-mark-route", { latest: "1.0.0", versions: { "1.0.0": v1, "2.0.0": v2 } });
+    // 安装时模拟无版本号的历史记录（保留 files 基线）
+    const installed = await post("/catalog/install", { catalog: "clawhub", owner: "acme", slug: "hub-mark-route", root: "dsh" });
+    assert.equal(installed.status, 200);
+    const beforeState = await stored();
+    const rec = beforeState.catalogInstalls.find(r => typeof r !== "string" && r.id === "clawhub:acme/hub-mark-route");
+    assert.ok(rec?.files?.length > 0);
+    delete rec.version;
+    await writeFile(join(process.env.DSH_HOME, "skills-manager/repositories.json"), JSON.stringify(beforeState), "utf8");
+
+    // 1. /catalog/check-updates 必须保持只读，不自动补写版本号
+    const firstCheck = await post("/catalog/check-updates", { id: "clawhub:acme/hub-mark-route" });
+    assert.equal(firstCheck.status, 200);
+    assert.equal(firstCheck.data.items.length, 1);
+    assert.equal(firstCheck.data.items[0].status, "unknown");
+    assert.equal(firstCheck.data.items[0].currentVersion, null);
+    assert.equal((await stored()).catalogInstalls.find(r => typeof r !== "string" && r.id === "clawhub:acme/hub-mark-route").version, undefined, "检查更新必须保持只读");
+
+    // 2. 预览 1.0.0：文件内容一致且有基线 => canMarkCurrent = true
+    const preview = await post("/catalog/preview-update", { id: "clawhub:acme/hub-mark-route", name: "hub-mark-route", root: "dsh", version: "1.0.0" });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.hasBaseline, true);
+    assert.equal(preview.data.canMarkCurrent, true);
+    assert.equal(preview.data.localModified, false);
+    assert.deepEqual(preview.data.changes, []);
+
+    // 3. 尝试伪造版本号为 2.0.0（字节与本地不一致）必须精确返回 400 + error.catalog.stalePreview 且不改盘不建备份
+    const backupRoot = join(process.env.DSH_HOME, "skills-manager", "repository-backups");
+    const listBackups = async () => {
+      try { return (await fileSystem.readdir(backupRoot)).sort(); }
+      catch { return []; }
+    };
+    const backupsBefore = await listBackups();
+    const forged = await post("/catalog/confirm-version", { id: "clawhub:acme/hub-mark-route", name: "hub-mark-route", root: "dsh", version: "2.0.0", token: preview.data.token });
+    assert.equal(forged.status, 400, "伪造与远端字节不符的版本号必须返回 400");
+    assert.equal(forged.code, "error.catalog.stalePreview");
+    assert.equal((await stored()).catalogInstalls.find(r => typeof r !== "string" && r.id === "clawhub:acme/hub-mark-route").version, undefined, "拒绝伪造后磁盘 version 仍为空");
+    assert.deepEqual(await listBackups(), backupsBefore, "拒绝伪造不得创建备份目录");
+
+    // 3b. 路由级 stale-token：预览后本地修改文件，confirm-version 必须返回 400 + error.catalog.stalePreview 且不改 repositories.json / 不建备份
+    const markSkillFile = join(process.env.DSH_HOME, "skills", "hub-mark-route", "SKILL.md");
+    const repoStatePath = join(process.env.DSH_HOME, "skills-manager/repositories.json");
+    const repoStateBeforeStale = await readFile(repoStatePath, "utf8");
+    await writeFile(markSkillFile, v1 + "\nconcurrent edit\n", "utf8");
+    const staleRoute = await post("/catalog/confirm-version", { id: "clawhub:acme/hub-mark-route", name: "hub-mark-route", root: "dsh", version: "1.0.0", token: preview.data.token });
+    assert.equal(staleRoute.status, 400, "本地并发修改后 confirm-version 必须返回 400");
+    assert.equal(staleRoute.code, "error.catalog.stalePreview");
+    assert.equal(await readFile(repoStatePath, "utf8"), repoStateBeforeStale, "stale-token 拒绝后 repositories.json 必须未变");
+    assert.deepEqual(await listBackups(), backupsBefore, "stale-token 拒绝不得创建备份目录");
+    await writeFile(markSkillFile, v1, "utf8");
+
+    // 4. 非法 id 与非法版本号返回 400
+    assert.equal((await post("/catalog/confirm-version", { id: "skillsh:a/b", name: "hub-mark-route", root: "dsh", version: "1.0.0", token: preview.data.token })).status, 400);
+    assert.equal((await post("/catalog/confirm-version", { id: "clawhub:acme/hub-mark-route", name: "hub-mark-route", root: "dsh", version: "../bad", token: preview.data.token })).status, 400);
+
+    // 5. 合法确认 1.0.0：写回 version，不建备份，后续 check-updates 变 current
+    const confirmed = await post("/catalog/confirm-version", { id: "clawhub:acme/hub-mark-route", name: "hub-mark-route", root: "dsh", version: "1.0.0", token: preview.data.token });
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.data.version, "1.0.0");
+    assert.equal(confirmed.data.canRollback, false);
+    const afterCheck = await post("/catalog/check-updates", { id: "clawhub:acme/hub-mark-route" });
+    assert.equal(afterCheck.data.items[0].status, "current");
+    assert.equal(afterCheck.data.items[0].currentVersion, "1.0.0");
+
+    // 6. attachSources 在 /state 与 /workspace-skills 挂载 catalogSource 且不污染 installSource
+    const globalState = (await (await nativeFetch(base + "/state")).json()).data;
+    const dshSkill = globalState.roots.find(r => r.key === "dsh")?.skills.find(s => s.name === "hub-mark-route");
+    assert.equal(dshSkill?.installSource, null, "ClawHub 技能不得写入 Git installSource");
+    assert.equal(dshSkill?.catalogSource?.id, "clawhub:acme/hub-mark-route");
+    assert.equal(dshSkill?.catalogSource?.root, "dsh");
+    assert.equal(dshSkill?.catalogSource?.version, "1.0.0");
+    assert.equal(dshSkill?.catalogSource?.canRollback, false);
+
+    // 在其他目录（agents）创建同名技能，不得误挂 dsh 的 catalogSource
+    const otherSameDir = join(process.env.DSH_AGENTS_HOME, "skills", "hub-mark-route");
+    await mkdir(otherSameDir, { recursive: true });
+    await writeFile(join(otherSameDir, "SKILL.md"), v1, "utf8");
+    const stateWithOther = (await (await nativeFetch(base + "/state")).json()).data;
+    const agentsSkill = stateWithOther.roots.find(r => r.key === "agents")?.skills.find(s => s.name === "hub-mark-route");
+    assert.equal(agentsSkill?.catalogSource, null, "其他目录同名技能不得误挂 catalogSource");
+
+    // 工作区安装副本只在 /workspace-skills 挂 catalogSource
+    const projV1 = "---\nname: hub-proj-demo\ndescription: p1\n---\n\nproj\n";
+    clawhubSkills.set("acme/hub-proj-demo", { latest: "1.0.0", versions: { "1.0.0": projV1 } });
+    assert.equal((await post("/catalog/install", { catalog: "clawhub", owner: "acme", slug: "hub-proj-demo", workspace: workspace })).status, 200);
+    const wsSnap = await post("/workspace-skills", { workspace });
+    assert.equal(wsSnap.status, 200);
+    const projSkill = wsSnap.data.roots.find(r => r.kind === "project-dsh")?.skills.find(s => s.name === "hub-proj-demo");
+    assert.equal(projSkill?.installSource, null);
+    assert.equal(projSkill?.catalogSource?.id, "clawhub:acme/hub-proj-demo");
+    assert.equal(projSkill?.catalogSource?.workspace, workspace);
+
+    // 清理
+    await rm(join(process.env.DSH_HOME, "skills", "hub-mark-route"), { recursive: true, force: true });
+    await rm(otherSameDir, { recursive: true, force: true });
+    await rm(join(workspace, ".dsh", "skills", "hub-proj-demo"), { recursive: true, force: true });
+  });
 } finally {
   globalThis.fetch = nativeFetch;
   server.closeAllConnections();

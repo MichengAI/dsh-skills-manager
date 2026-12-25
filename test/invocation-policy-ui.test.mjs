@@ -211,13 +211,13 @@ const selEnd = source.indexOf('    // 先限制作用域和项目', selStart);
 const selFnsBlock = stripTypeScriptTypes(source.slice(selStart, selEnd));
 const skillBlock = stripTypeScriptTypes(source.slice(skillStart, skillEnd));
 const makeRenderSkill = new Function(
-  'h', 't', 'isSkillEnabled', 'renderInvocationBadge', 'renderTokenBadge', 'renderSkillStatusIcon', 'SkillSwitch', 'renderLinkedNote', 'renderFallback', 'SourceSelect', 'moreIcon', 'busy', 'filters', 'allRoots', 'draggingRef', 'post', 'openDetail', 'setSkillNoteText', 'setModal', 'rootDisplayName',
+  'h', 't', 'isSkillEnabled', 'renderInvocationBadge', 'renderTokenBadge', 'renderSkillStatusIcon', 'SkillSwitch', 'renderLinkedNote', 'renderFallback', 'SourceSelect', 'moreIcon', 'busy', 'filters', 'allRoots', 'draggingRef', 'post', 'openDetail', 'setSkillNoteText', 'setModal', 'rootDisplayName', 'repositoryUI',
   selFnsBlock + '\n' + safeFnBlock + '\n' + skillBlock + '\nreturn renderSkill;'
 );
 
 const fakeRoot = { key: 'dsh', toggleable: true, mutable: true, enabled: true, categories: [] };
 const renderSkillTested = makeRenderSkill(
-  h, tZh, () => true, renderInvocationBadge, realRenderTokenBadge, () => null, function SkillSwitch() { return h('switch'); }, () => null, () => null, function SourceSelect() {}, () => null, false, {}, [fakeRoot], { current: null }, () => Promise.resolve(), () => {}, () => {}, () => {}, () => 'DSH'
+  h, tZh, () => true, renderInvocationBadge, realRenderTokenBadge, () => null, function SkillSwitch() { return h('switch'); }, () => null, () => null, function SourceSelect() {}, () => null, false, {}, [fakeRoot], { current: null }, () => Promise.resolve(), () => {}, () => {}, () => {}, () => 'DSH', { busy: false, focusSource() {}, openCatalogUpdate() {} }
 );
 
 function findVNode(node, predicate) {

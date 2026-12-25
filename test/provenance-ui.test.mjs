@@ -126,6 +126,8 @@ const selFns = stripTypeScriptTypes(source.slice(selStart, selEnd));
 const makeSkill = new Function('env', `
   const { h, t, filters, windowOpen } = env;
   const window = { open: windowOpen || (() => {}) };
+  const repositoryUI = env.repositoryUI || { busy: false, focusSource() {}, openCatalogUpdate() {} };
+  const setScope = env.setScope || (() => {});
   const isSkillEnabled = () => true, busy = false, allRoots = [], draggingRef = { current: null };
   const moreIcon = () => null, SourceSelect = function SourceSelect() {}, SkillSwitch = function SkillSwitch() {};
   const renderSkillStatusIcon = () => null, renderLinkedNote = () => null, renderFallback = () => null, renderInvocationBadge = () => null, renderTokenBadge = () => null;
@@ -217,6 +219,37 @@ for (const badUrl of ['javascript:alert(1)', 'http://github.com/acme/bad', 'http
   const unsafeRow = extUI.renderSkill(classifiedRoot, { name: 'bad', description: 'b', provenance: { kind: 'lock', repo: 'acme/bad', url: badUrl } });
   const unsafeMenu = flatten(unsafeRow).find(node => node.props.label === 'btn.more');
   assert.equal(unsafeMenu.props.options.some(option => option.value === 'open-repo'), false, `不安全的 provenance.url 不得出现在菜单中: ${badUrl}`);
+}
+
+// 验证 ClawHub 单技能行菜单入口
+{
+  const scopes = [];
+  const catalogOpened = [];
+  const chUI = makeSkill({
+    h, t, filters: { group: '' },
+    setScope: (next) => scopes.push(next),
+    repositoryUI: { busy: false, focusSource() {}, openCatalogUpdate: (src) => { catalogOpened.push(src); } },
+  });
+  const chSrc = { id: 'clawhub:acme/demo', name: 'demo', root: 'dsh', canRollback: false };
+    const chMutableRow = chUI.renderSkill(classifiedRoot, { name: 'demo', description: 'd', catalogSource: chSrc });
+  const chMenu = flatten(chMutableRow).find(node => node.props.label === 'btn.more');
+  assert.ok(chMenu.props.options.some(o => o.value === 'catalog-update' && o.label === 'repo.catalog.checkSingleUpdate'), 'ClawHub 技能行菜单应显示单技能检查更新入口');
+  assert.equal(chMenu.props.options.some(o => o.value === 'update'), false, 'ClawHub 技能不得显示 Git 管理更新入口');
+  chMenu.props.onChange('catalog-update');
+  assert.deepEqual(catalogOpened, [chSrc], '点击应触发 openCatalogUpdate 并传入来源');
+  assert.deepEqual(scopes, [], '点击 ClawHub 更新入口不得切换到 repositories 页签');
+
+  const chLinkedRow = chUI.renderSkill(classifiedRoot, { name: 'demo-lnk', description: 'd', linked: true, catalogSource: chSrc });
+  const chLinkedMenu = flatten(chLinkedRow).find(node => node.props.label === 'btn.more');
+  assert.equal(chLinkedMenu.props.options.some(o => o.value === 'catalog-update'), false, 'linked ClawHub 技能不得显示更新入口');
+
+  const chReadonlyRow = chUI.renderSkill({ ...classifiedRoot, mutable: false }, { name: 'demo-ro', description: 'd', catalogSource: chSrc });
+  const chReadonlyMenu = flatten(chReadonlyRow).find(node => node.props.label === 'btn.more');
+  assert.equal(chReadonlyMenu.props.options.some(o => o.value === 'catalog-update'), false, '只读根 ClawHub 技能不得显示更新入口');
+
+  const unknownRow = chUI.renderSkill(classifiedRoot, { name: 'local-only', description: 'x' });
+  const unknownMenu = flatten(unknownRow).find(node => node.props.label === 'btn.more');
+  assert.equal(unknownMenu.props.options.some(o => o.value === 'update' || o.value === 'catalog-update'), false, '未知/只读技能不得显示更新入口');
 }
 
 console.log('provenance UI identity, links and interaction tests passed');

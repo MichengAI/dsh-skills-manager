@@ -1379,10 +1379,11 @@ assert.ok(deletedCopyLeads.some(text => text.includes("repo.scope.preset · dele
   assert.ok(clawhubState.calls.some(c => c.path === "/catalog/check-updates"), "应调用 /catalog/check-updates");
   const allText = textOf(ui.content);
   assert.ok(allText.includes("1.0.0") && allText.includes("2.0.0"), "面板应展示当前与最新版本");
-  assert.ok(allText.includes(chT("repo.catalog.unknownVersion")), "历史记录应标出未知原版本");
-  // 打开 hub-legacy 更新预览，验证无基线保守警告
-  const legacyReviewBtn = all().find(n => (n.type === "button" || n.type === Button) && String(n.props["aria-label"] || "").includes("hub-legacy") && String(n.props["aria-label"] || "").includes(chT("repo.review")));
-  assert.ok(legacyReviewBtn, "历史记录行应有查看更新按钮");
+  assert.ok(allText.includes(chT("repo.catalog.unknownVersion")), "历史记录应标出版本未记录");
+  assert.ok(!allText.includes(chT("repo.catalog.unknownVersion") + " → v1.5.0"), "无版本号项不得显示误导的 未知原版本 → v1.5.0");
+  // 打开 hub-legacy 核对版本预览，验证无基线保守警告
+  const legacyReviewBtn = all().find(n => (n.type === "button" || n.type === Button) && String(n.props["aria-label"] || "").includes("hub-legacy") && String(n.props["aria-label"] || "").includes(chT("repo.catalog.checkVersion")));
+  assert.ok(legacyReviewBtn, "版本未记录行应有核对版本按钮");
   await legacyReviewBtn.props.onClick();
   await renderCh();
   const modalNode = all().find(n => n.type === "modal");
@@ -1473,6 +1474,298 @@ assert.ok(deletedCopyLeads.some(text => text.includes("repo.scope.preset · dele
   assert.deepEqual(ruKeys, Object.keys(repositoryLocales.zh).sort(), "俄语词条键必须与中文完全对齐（除 few/many 复数外）");
   for (const [k, v] of Object.entries(repositoryLocales.ru)) {
     assert.doesNotMatch(String(v), /[\u4e00-\u9fff]/, `俄语词条 ${k} 不得泄漏中文`);
+  }
+}
+// ClawHub 无版本号但文件内容一致时可「标记为已是最新」（保留 canRollback: false）及单技能入口复用弹窗
+{
+  const notices = [];
+  let refreshedCount = 0;
+  const markCalls = [];
+  const markCopies = [
+    { id: "clawhub:acme/mark-ui", name: "mark-ui", installedRoot: "dsh", canUninstall: true, canRollback: false, localModified: false },
+  ];
+  const markApi = async (path, options) => {
+    const body = options?.body ? JSON.parse(options.body) : undefined;
+    markCalls.push({ path, body });
+    if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/mark-ui"], catalogCopies: markCopies, catalogUnknownIds: [], catalogWarnings: [] };
+    if (path === "/workspaces") return { items: [] };
+    if (String(path).startsWith("/clawhub/list")) return { items: [], nextCursor: null };
+    if (path === "/catalog/check-updates") {
+      assert.equal(body?.id, "clawhub:acme/mark-ui", "单技能更新入口只应检查单个 id");
+      return {
+        items: [{
+          id: "clawhub:acme/mark-ui",
+          name: "mark-ui",
+          installedRoot: "dsh",
+          currentVersion: markCopies[0].version ?? null,
+          latestVersion: "1.0.0",
+          localModified: false,
+          canRollback: false,
+          status: markCopies[0].version === "1.0.0" ? "current" : "unknown",
+        }],
+      };
+    }
+    if (path === "/catalog/preview-update") {
+      return {
+        token: "mark-tok",
+        fromVersion: null,
+        toVersion: "1.0.0",
+        localModified: false,
+        hasBaseline: true,
+        canMarkCurrent: true,
+        changes: [],
+        rollback: false,
+      };
+    }
+    if (path === "/catalog/confirm-version") {
+      markCopies[0] = { ...markCopies[0], version: body.version };
+      return { name: body.name, version: body.version, canRollback: false };
+    }
+    throw new Error(`未预期的标记测试请求: ${path}`);
+  };
+  const chT = (key, params = {}) => (repositoryLocales.zh[key] || key).replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? ""));
+  const markUI = createRepositoryUI({
+    react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+    destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: (_t, e) => e?.error || e?.message }),
+    api: markApi, headers: {}, getLocale: () => "zh",
+    translateError: (_t, e) => e?.error || e?.message,
+  });
+  const textOf = (node) => node ? nodes(node).flatMap(n => n.children.filter(c => typeof c === "string")).join(" ") : "";
+  resetMount();
+  const renderMark = async (active = false) => {
+    cursor = 0;
+    ui = markUI({ active, t: chT, presetDestinations: [], onInstalled: async () => { refreshedCount++; }, onCatalogNotice: (n) => notices.push(n) });
+    flushEffects();
+    await new Promise(setImmediate);
+    flushEffects();
+    cursor = 0;
+    ui = markUI({ active, t: chT, presetDestinations: [], onInstalled: async () => { refreshedCount++; }, onCatalogNotice: (n) => notices.push(n) });
+  };
+  await renderMark(false);
+  assert.equal(typeof ui.openCatalogUpdate, "function", "repositoryUI 必须暴露 openCatalogUpdate");
+  await ui.openCatalogUpdate({ id: "clawhub:acme/mark-ui", name: "mark-ui", root: "dsh", canRollback: false });
+  await renderMark(false);
+  const previewCall = markCalls.find(c => c.path === "/catalog/preview-update");
+  assert.deepEqual(
+    previewCall?.body,
+    { id: "clawhub:acme/mark-ui", name: "mark-ui", root: "dsh", version: "1.0.0" },
+    "单技能预览请求体必须包含 id/name/root/version 且不含 rollback",
+  );
+  assert.ok(ui.catalogDialog, "非 repositories 页签下必须通过 catalogDialog 渲染弹窗");
+  const markModal = nodes(ui.catalogDialog).find(n => n.type === "modal");
+  assert.ok(markModal, "catalogDialog 内应包含 Modal");
+  assert.ok(textOf(markModal).includes(chT("repo.catalog.markCurrentHint", { version: "1.0.0" })), "应提示文件内容一致仅缺版本记录");
+  const markBtn = nodes(markModal.props.footer).find(n => (n.type === "button" || n.type === Button) && textOf(n).includes(chT("repo.catalog.confirmMarkCurrent")));
+  assert.ok(markBtn, "canMarkCurrent 预览应提供「标记为已是最新」按钮");
+  assert.equal(markBtn.props.disabled, false, "「标记为已是最新」按钮不应被禁用");
+  await markBtn.props.onClick();
+  await renderMark(false);
+  assert.ok(markCalls.some(c => c.path === "/catalog/confirm-version" && c.body?.version === "1.0.0" && c.body?.token === "mark-tok"), "点击后应调用 /catalog/confirm-version");
+  assert.equal(markCalls.some(c => c.path === "/catalog/update"), false, "仅标记版本不得调用 /catalog/update");
+  assert.equal(ui.catalogDialog, null, "标记完成后应关闭弹窗");
+  assert.ok(refreshedCount >= 1, "标记完成后应触发列表刷新");
+  assert.ok(notices.some(n => n.ok === true && n.text.includes(chT("repo.catalog.markCurrentSuccess"))), "非发现页完成标记后应通过 onCatalogNotice 提示成功");
+  // 切到 ClawHub 页签验证 status 已更新为「已是最新」、无隐藏反馈残留且未误开启回滚按钮
+  await renderMark(true);
+  all().find(n => n.props.className?.includes("dssm-subsource-btn") && textOf(n).includes("ClawHub")).props.onClick();
+  await renderMark(true);
+  const panelText = textOf(ui.content);
+  assert.ok(panelText.includes(chT("repo.catalog.current")), "标记后状态应更新为「已是最新」");
+  assert.equal(panelText.includes(chT("repo.catalog.markCurrentSuccess")), false, "非发现页写入的提示不得残留到发现页");
+  assert.equal(all().some(n => (n.type === "button" || n.type === Button) && String(n.props["aria-label"] || "").includes(chT("repo.rollback"))), false, "canRollback 原为 false 时标记后不得出现恢复上一版按钮");
+}
+// Round 2 补齐：current 状态处理、失败路径、active/inactive 反馈隔离、标记失败弹窗保留错误、回滚 null 版本文案
+{
+  const translateErr = (t, err) => {
+    const code = err?.code;
+    if (code && t(code) !== code) return t(code);
+    return err?.error || err?.message || String(err);
+  };
+  const chT = (key, params = {}) => (repositoryLocales.zh[key] || key).replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? ""));
+  const textOf = (node) => node ? nodes(node).flatMap(n => n.children.filter(c => typeof c === "string")).join(" ") : "";
+
+  const makeHarness = (apiImpl) => {
+    const notices = [];
+    const instance = createRepositoryUI({
+      react, Modal: "modal", Input, Button, Checkbox: "host-checkbox", Collapse, SourceSelect: OfficialSelect,
+      destination: createDestinationKit({ react, SourceSelect: OfficialSelect, translateError: translateErr }),
+      api: apiImpl, headers: {}, getLocale: () => "zh",
+      translateError: translateErr,
+    });
+    resetMount();
+    const render = async (active = false) => {
+      cursor = 0;
+      ui = instance({ active, t: chT, presetDestinations: [], onInstalled: async () => {}, onCatalogNotice: (n) => notices.push(n) });
+      flushEffects();
+      await new Promise(setImmediate);
+      flushEffects();
+      cursor = 0;
+      ui = instance({ active, t: chT, presetDestinations: [], onInstalled: async () => {}, onCatalogNotice: (n) => notices.push(n) });
+    };
+    return { render, notices };
+  };
+
+  // A. status === "current" && localModified === false 不弹预览、给出已是最新提示；localModified === true 仍打开预览
+  {
+    const calls = [];
+    let modified = false;
+    const { render, notices } = makeHarness(async (path, options) => {
+      const body = options?.body ? JSON.parse(options.body) : undefined;
+      calls.push({ path, body });
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/cur-ui"], catalogCopies: [{ id: "clawhub:acme/cur-ui", name: "cur-ui", installedRoot: "dsh", canUninstall: true, version: "2.0.0", canRollback: false, localModified: modified }], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (String(path).startsWith("/clawhub/list")) return { items: [], nextCursor: null };
+      if (path === "/catalog/check-updates") {
+        return { items: [{ id: "clawhub:acme/cur-ui", name: "cur-ui", installedRoot: "dsh", currentVersion: "2.0.0", latestVersion: "2.0.0", localModified: modified, canRollback: false, status: "current" }] };
+      }
+      if (path === "/catalog/preview-update") {
+        return { token: "mod-tok", fromVersion: "2.0.0", toVersion: "2.0.0", localModified: true, hasBaseline: true, canMarkCurrent: false, changes: [{ path: "SKILL.md", kind: "modified" }], rollback: false };
+      }
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(false);
+    await ui.openCatalogUpdate({ id: "clawhub:acme/cur-ui", name: "cur-ui", root: "dsh", canRollback: false });
+    await render(false);
+    assert.equal(calls.some(c => c.path === "/catalog/preview-update"), false, "current 且无本地修改时不得调用预览接口");
+    assert.equal(ui.catalogDialog, null, "current 且无本地修改时不得打开弹窗");
+    assert.ok(notices.some(n => n.ok === true && n.text.includes(chT("repo.catalog.alreadyCurrent", { name: "cur-ui", version: "2.0.0" }))), "应提示已是最新版本");
+    // active: true 时走 setFeedback 而非 onCatalogNotice
+    const noticesBeforeActive = notices.length;
+    await render(true);
+    await ui.openCatalogUpdate({ id: "clawhub:acme/cur-ui", name: "cur-ui", root: "dsh", canRollback: false });
+    await render(true);
+    assert.equal(notices.length, noticesBeforeActive, "active 页签下应走页面反馈栏而非 onCatalogNotice");
+    assert.ok(textOf(ui.content).includes(chT("repo.catalog.alreadyCurrent", { name: "cur-ui", version: "2.0.0" })), "active 页签下应渲染已是最新反馈");
+    // localModified === true 时仍打开预览弹窗
+    modified = true;
+    await render(false);
+    await ui.openCatalogUpdate({ id: "clawhub:acme/cur-ui", name: "cur-ui", root: "dsh", canRollback: false });
+    await render(false);
+    assert.ok(calls.some(c => c.path === "/catalog/preview-update"), "localModified 为 true 时仍应调用预览接口");
+    assert.ok(ui.catalogDialog, "localModified 为 true 时仍应打开预览弹窗");
+  }
+
+  // B. 非 repositories 页签失败路径：check-updates 失败 / 无匹配记录 / status === "error"
+  for (const mode of ["reject", "empty", "status-error"]) {
+    const { render, notices } = makeHarness(async (path) => {
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: [], catalogCopies: [], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (path === "/catalog/check-updates") {
+        if (mode === "reject") throw { code: "error.catalog.upstream", error: "boom" };
+        if (mode === "empty") return { items: [] };
+        return { items: [{ id: "clawhub:acme/fail-ui", name: "fail-ui", installedRoot: "dsh", currentVersion: null, latestVersion: null, canRollback: false, status: "error", code: "error.catalog.upstream", error: "upstream down" }] };
+      }
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(false);
+    await ui.openCatalogUpdate({ id: "clawhub:acme/fail-ui", name: "fail-ui", root: "dsh", canRollback: false });
+    await render(false);
+    assert.equal(ui.catalogDialog, null, `${mode} 失败时不得打开弹窗`);
+    assert.equal(notices.length, 1, `${mode} 失败时必须触发 onCatalogNotice`);
+    assert.equal(notices[0].ok, false, `${mode} 通知必须为错误态`);
+    if (mode === "empty") assert.equal(notices[0].text, chT("error.catalog.notFound"), "无匹配记录应使用专用错误码文案");
+    // 切到发现页确认无残留提示
+    await render(true);
+    assert.equal(textOf(ui.content).includes(notices[0].text), false, `${mode} 错误不得残留到发现页`);
+  }
+
+  // C. 确认标记失败时弹窗内保留错误提示（专用错误码语义清晰），关闭后切页无残留
+  {
+    const { render } = makeHarness(async (path) => {
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/stale-ui"], catalogCopies: [{ id: "clawhub:acme/stale-ui", name: "stale-ui", installedRoot: "dsh", canUninstall: true, canRollback: false, localModified: false }], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (path === "/catalog/check-updates") return { items: [{ id: "clawhub:acme/stale-ui", name: "stale-ui", installedRoot: "dsh", currentVersion: null, latestVersion: "1.0.0", localModified: false, canRollback: false, status: "unknown" }] };
+      if (path === "/catalog/preview-update") return { token: "tok", fromVersion: null, toVersion: "1.0.0", localModified: false, hasBaseline: true, canMarkCurrent: true, changes: [], rollback: false };
+      if (path === "/catalog/confirm-version") throw { code: "error.catalog.stalePreview", error: "文件或版本已变化，请重新预览" };
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(false);
+    await ui.openCatalogUpdate({ id: "clawhub:acme/stale-ui", name: "stale-ui", root: "dsh", canRollback: false });
+    await render(false);
+    const m = nodes(ui.catalogDialog).find(n => n.type === "modal");
+    const btn = nodes(m.props.footer).find(n => (n.type === "button" || n.type === Button) && textOf(n).includes(chT("repo.catalog.confirmMarkCurrent")));
+    await btn.props.onClick();
+    await render(false);
+    const afterModal = nodes(ui.catalogDialog).find(n => n.type === "modal");
+    assert.ok(afterModal, "标记失败后弹窗应保持打开");
+    assert.ok(textOf(afterModal).includes(chT("error.catalog.stalePreview")), "弹窗内应渲染专用错误码文案");
+    afterModal.props.onClose();
+    await render(true);
+    assert.equal(textOf(ui.content).includes(chT("error.catalog.stalePreview")), false, "非发现页关闭报错弹窗后切到发现页不得有残留错误");
+  }
+
+  // D. 回滚弹窗 fromVersion === null 时不得显示「远端 vX」
+  {
+    const { render } = makeHarness(async (path) => {
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/rb-null"], catalogCopies: [{ id: "clawhub:acme/rb-null", name: "rb-null", installedRoot: "dsh", canUninstall: true, canRollback: true, localModified: false }], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (String(path).startsWith("/clawhub/list")) return { items: [], nextCursor: null };
+      if (path === "/catalog/preview-update") return { token: "rb-null-tok", fromVersion: null, toVersion: "1.0.0", localModified: false, hasBaseline: true, canMarkCurrent: false, changes: [{ path: "SKILL.md", kind: "modified" }], rollback: true };
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(true);
+    all().find(n => n.props.className?.includes("dssm-subsource-btn") && textOf(n).includes("ClawHub")).props.onClick();
+    await render(true);
+    const rbBtn = all().find(n => (n.type === "button" || n.type === Button) && String(n.props["aria-label"] || "").includes("rb-null") && String(n.props["aria-label"] || "").includes(chT("repo.rollback")));
+    await rbBtn.props.onClick();
+    await render(true);
+    const rbModal = all().find(n => n.type === "modal");
+    assert.ok(rbModal, "应打开回滚弹窗");
+    assert.equal(textOf(rbModal).includes(chT("repo.catalog.noVersionCompare", { version: "1.0.0" })), false, "回滚弹窗不得显示「版本未记录（远端 vX）」");
+    assert.ok(textOf(rbModal).includes(chT("repo.catalog.unknownVersion") + " → v1.0.0"), "回滚弹窗应显示 版本未记录 → v1.0.0");
+  }
+
+  // E. status === "current" 但缺少 files 基线（localModified === undefined）仍须走预览并展示 legacyBaselineWarning
+  {
+    const calls = [];
+    const { render, notices } = makeHarness(async (path, options) => {
+      const body = options?.body ? JSON.parse(options.body) : undefined;
+      calls.push({ path, body });
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/cur-nobase"], catalogCopies: [{ id: "clawhub:acme/cur-nobase", name: "cur-nobase", installedRoot: "dsh", canUninstall: true, version: "2.0.0", canRollback: false }], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (path === "/catalog/check-updates") {
+        return { items: [{ id: "clawhub:acme/cur-nobase", name: "cur-nobase", installedRoot: "dsh", currentVersion: "2.0.0", latestVersion: "2.0.0", canRollback: false, status: "current" }] };
+      }
+      if (path === "/catalog/preview-update") {
+        return { token: "nb-tok", fromVersion: "2.0.0", toVersion: "2.0.0", localModified: true, hasBaseline: false, canMarkCurrent: false, changes: [{ path: "SKILL.md", kind: "modified" }], rollback: false };
+      }
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(false);
+    await ui.openCatalogUpdate({ id: "clawhub:acme/cur-nobase", name: "cur-nobase", root: "dsh", canRollback: false });
+    await render(false);
+    assert.ok(calls.some(c => c.path === "/catalog/preview-update"), "localModified === undefined 时不得跳过预览");
+    assert.equal(notices.length, 0, "无基线历史记录不得直接提示已是最新版本");
+    const nbModal = nodes(ui.catalogDialog).find(n => n.type === "modal");
+    assert.ok(nbModal, "无基线历史记录必须打开预览弹窗");
+    assert.ok(textOf(nbModal).includes(chT("repo.catalog.legacyBaselineWarning")), "无基线历史记录预览必须显示 legacyBaselineWarning");
+  }
+
+  // F. catalog-review 兜底 alreadyCurrent 时仅显示单版本号（不含 vX → vX）且 footer 不渲染禁用确认按钮
+  {
+    const { render } = makeHarness(async (path) => {
+      if (path === "/repositories") return { repositories: [], installRoots, catalogInstalls: ["clawhub:acme/ac-modal"], catalogCopies: [{ id: "clawhub:acme/ac-modal", name: "ac-modal", installedRoot: "dsh", canUninstall: true, version: "2.0.0", canRollback: false, localModified: false }], catalogUnknownIds: [], catalogWarnings: [] };
+      if (path === "/workspaces") return { items: [] };
+      if (String(path).startsWith("/clawhub/list")) return { items: [], nextCursor: null };
+      if (path === "/catalog/preview-update") {
+        return { token: "ac-tok", fromVersion: "2.0.0", toVersion: "2.0.0", localModified: false, hasBaseline: true, canMarkCurrent: false, changes: [], rollback: false };
+      }
+      throw new Error(`未预期请求: ${path}`);
+    });
+    await render(true);
+    all().find(n => n.props.className?.includes("dssm-subsource-btn") && textOf(n).includes("ClawHub")).props.onClick();
+    await render(true);
+    const revBtn = all().find(n => (n.type === "button" || n.type === Button) && String(n.props["aria-label"] || "").includes("ac-modal") && String(n.props["aria-label"] || "").includes(chT("repo.review")));
+    await revBtn.props.onClick();
+    await render(true);
+    const acModal = all().find(n => n.type === "modal");
+    assert.ok(acModal, "应打开兜底预览弹窗");
+    assert.equal(textOf(acModal).includes("v2.0.0 → v2.0.0"), false, "alreadyCurrent 兜底弹窗不得显示自指 v2.0.0 → v2.0.0");
+    assert.ok(textOf(acModal).includes("v2.0.0"), "alreadyCurrent 兜底弹窗应显示单版本号");
+    assert.ok(textOf(acModal).includes(chT("repo.catalog.alreadyCurrentHint")), "alreadyCurrent 兜底弹窗应显示无需更新提示");
+    const footerButtons = nodes(acModal.props.footer).filter(n => n.type === "button" || n.type === Button);
+    assert.equal(footerButtons.length, 1, "alreadyCurrent 兜底弹窗 footer 仅保留关闭按钮");
+    assert.equal(textOf(footerButtons[0]), chT("repo.close"), "唯一按钮应为关闭");
   }
 }
 repos.splice(0, repos.length, ...prevReposSnapshot);
