@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.27] - 2026-12-26
+
+### Stable Read-Only Attributes for Companion Extensions
+
+- **Expose consistent read-only `data-*` attributes on skill rows, source groups, and skill details**: external companion extensions can now identify skills and sources directly without parsing visible display text or hidden path labels (#116, thanks @Sheldon-Bacchus).
+  - Skill rows (across source, category, repository, and project views) now carry `data-skill-name` (canonical skill directory name), `data-source-key`, and `data-skill-path` (`SKILL.md` file path when available).
+  - Source group containers (in both default and repository-grouped views) now carry `data-source-path` (active source root directory path when available) alongside `data-source-key`.
+  - Skill detail dialogs now carry `data-skill-name` (canonical skill name), `data-source-key`, and `data-skill-path` (`SKILL.md` file path when available).
+- **Zero visual or behavioral change**: optional attributes are omitted when empty or unavailable, and existing layouts, styles, and backend behavior remain unchanged.
+
 ## [1.5.26] - 2026-12-26
 
 ### Fix Invocation Display for Model-Only Skills
