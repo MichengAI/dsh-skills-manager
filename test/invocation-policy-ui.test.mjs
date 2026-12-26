@@ -35,6 +35,16 @@ const tEn = (key, params) => {
   return text;
 };
 
+const tRu = (key, params) => {
+  let text = DICT.ru[key] || key;
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+    }
+  }
+  return text;
+};
+
 // 1. 验证多语言词条对齐（只保留业务真实需要的词条，清理死词条）
 const requiredKeys = [
   'invocation.manualOnly',
@@ -42,6 +52,7 @@ const requiredKeys = [
   'detail.invocation',
   'detail.policy.all',
   'detail.policy.manualOnly',
+  'detail.policy.modelOnly',
   'detail.policy.blocked',
   'token.badgeTip.manualOnly',
   'token.badgeTip.blocked',
@@ -56,6 +67,7 @@ const requiredKeys = [
 for (const key of requiredKeys) {
   assert.ok(DICT.zh[key], `DICT.zh 必须包含词条 ${key}`);
   assert.ok(DICT.en[key], `DICT.en 必须包含词条 ${key}`);
+  assert.ok(DICT.ru[key], `DICT.ru 必须包含词条 ${key}`);
 }
 
 // 2. 验证调用方式判定函数导出与行为
@@ -87,6 +99,14 @@ const manualOnlySkill = {
 };
 assert.equal(skillDeclaredInvocationKind(manualOnlySkill), 'manual');
 
+// 仅模型（user-invocable: false）
+const modelOnlySkill = {
+  modelInvocable: true,
+  userInvocable: false,
+  managerEnabled: true
+};
+assert.equal(skillDeclaredInvocationKind(modelOnlySkill), 'model');
+
 // 双关技能（两个开关都关）
 const noneSkill = {
   modelInvocable: false,
@@ -104,6 +124,15 @@ const invalidPolicySkill = {
 };
 assert.equal(skillDeclaredInvocationKind(invalidPolicySkill), 'none', '策略非法的技能在宿主中被丢弃，声明调用方式必须判为 none');
 
+// 策略非法且 user-invocable: false 时仍必须判为 'none'
+const invalidModelOnlySkill = {
+  modelInvocable: true,
+  userInvocable: false,
+  invocationPolicyValid: false,
+  managerEnabled: true
+};
+assert.equal(skillDeclaredInvocationKind(invalidModelOnlySkill), 'none', '策略非法且 userInvocable=false 时仍必须判为 none');
+
 // 3. 验证徽标渲染与防视觉冗余：
 // P2-1 核心修复：只有 manual 才渲染徽标；all、none 绝不渲染徽标！
 // P2-2 核心修复：必须使用宿主原语 Tag（tone="neutral"）而非手绘 span
@@ -119,6 +148,7 @@ const { renderInvocationBadge } = new Function(
 )(h, tZh, skillDeclaredInvocationKind, HostTagMock);
 
 assert.equal(renderInvocationBadge(defaultSkill), null, '默认技能绝不渲染徽标');
+assert.equal(renderInvocationBadge(modelOnlySkill), null, '仅模型技能列表不渲染行内徽标');
 assert.equal(renderInvocationBadge(noneSkill), null, 'P2-1 防护：双关技能绝不能误渲染徽标');
 
 const manualBadgeZh = renderInvocationBadge(manualOnlySkill);
@@ -149,6 +179,7 @@ const { matchSkillQuery } = new Function(
 )(DICT, skillDeclaredInvocationKind);
 
 assert.equal(matchSkillQuery(defaultSkill, '手动'), false, '默认技能搜手动不应命中');
+assert.equal(matchSkillQuery(modelOnlySkill, '手动'), false, '仅模型技能搜手动不应命中');
 assert.equal(matchSkillQuery(noneSkill, '手动'), false, '双关技能搜手动不应命中');
 assert.equal(matchSkillQuery(manualOnlySkill, '手动'), true, '仅手动技能搜手动必须命中');
 assert.equal(matchSkillQuery(manualOnlySkill, '仅手动'), true, '仅手动技能搜仅手动必须命中');
@@ -187,6 +218,17 @@ const { renderDetailPolicy: renderDetailPolicyEn } = new Function(
 )(h, tEn, skillDeclaredInvocationKind);
 const textsEn = extractText(renderDetailPolicyEn(manualOnlySkill)).join(' ');
 assert.ok(textsEn.includes('Invocation: Manual only (disable-model-invocation: true)'), '英文环境单字段调用方式正常本地化');
+
+const modelOnlyPolicyZh = extractText(renderDetailPolicy(modelOnlySkill)).join(' ');
+assert.ok(modelOnlyPolicyZh.includes('调用方式： 仅模型调用（user-invocable: false）'), '中文环境仅模型调用方式准确展示');
+const modelOnlyPolicyEn = extractText(renderDetailPolicyEn(modelOnlySkill)).join(' ');
+assert.ok(modelOnlyPolicyEn.includes('Invocation: Model only (user-invocable: false)'), '英文环境仅模型调用方式准确展示');
+const { renderDetailPolicy: renderDetailPolicyRu } = new Function(
+  'h', 't', 'skillDeclaredInvocationKind',
+  detailPolicyBlock + '\nreturn { renderDetailPolicy };'
+)(h, tRu, skillDeclaredInvocationKind);
+const modelOnlyPolicyRu = extractText(renderDetailPolicyRu(modelOnlySkill)).join(' ');
+assert.ok(modelOnlyPolicyRu.includes('Вызов: Только для модели (user-invocable: false)'), '俄文环境仅模型调用方式准确展示');
 
 // 6. P3-3 装配层真实渲染覆盖（防变异穿透：防止行渲染漏挂徽标与 token 徽标）
 const tokenBadgeStart = source.indexOf('      function renderTokenBadge(');
@@ -241,6 +283,13 @@ assert.equal(defaultBadgeFound, null, 'P3-3 变异防御：默认技能的列表
 const noneRow = renderSkillTested(fakeRoot, { name: 'my-none-tool', ...noneSkill });
 const noneBadgeFound = findVNode(noneRow, n => n.props && n.props.className === 'dssm-invocation-badge');
 assert.equal(noneBadgeFound, null, 'P3-3 变异防御：双关技能的列表行 DOM 中绝不能装配徽标');
+
+const modelOnlyRow = renderSkillTested(fakeRoot, { name: 'my-model-only-tool', descriptionTokens: 28, bodyTokens: 90, ...modelOnlySkill });
+const modelOnlyBadgeFound = findVNode(modelOnlyRow, n => n.props && n.props.className === 'dssm-invocation-badge');
+assert.equal(modelOnlyBadgeFound, null, '仅模型技能的列表行 DOM 中绝不能装配 .dssm-invocation-badge 徽标');
+const modelOnlyTokenBadgeFound = findVNode(modelOnlyRow, n => n.props && n.props.className === 'dssm-token-badge');
+assert.ok(modelOnlyTokenBadgeFound, '仅模型技能行必须渲染 .dssm-token-badge 节点');
+assert.ok(modelOnlyTokenBadgeFound.props.title && modelOnlyTokenBadgeFound.props.title.includes('常驻系统提示词') && !modelOnlyTokenBadgeFound.props.title.includes('不常驻系统提示词'), '仅模型技能列表悬浮提示仍应使用默认常驻系统提示词口径');
 
 const tokenRow = renderSkillTested(fakeRoot, { name: 'my-token-tool', descriptionTokens: 42, bodyTokens: 88, ...defaultSkill });
 const tokenBadgeFound = findVNode(tokenRow, n => n.props && n.props.className === 'dssm-token-badge');
@@ -316,6 +365,15 @@ const shadowedTokensVNode = findVNode(renderedShadowedModal, n => n.props && n.p
 assert.ok(shadowedTokensVNode, 'P3 变异防御：被覆盖技能弹窗必须真实装配 .dssm-detail-tokens');
 const shadowedTokenTexts = extractText(shadowedTokensVNode).join(' ');
 assert.ok(shadowedTokenTexts.includes('已被更高优先级的同名技能覆盖'), 'P3 变异防御：被覆盖技能详情说明必须准确提示被同名技能覆盖');
+
+const renderedModelOnlyModal = makeDetailModal('detail', fakeDetailData, modelOnlySkill);
+const modelOnlyPolicyVNode = findVNode(renderedModelOnlyModal, n => n.props && n.props.className === 'dssm-detail-policy');
+assert.ok(modelOnlyPolicyVNode, '仅模型技能详情弹窗必须装配 .dssm-detail-policy');
+assert.ok(extractText(modelOnlyPolicyVNode).join(' ').includes('调用方式： 仅模型调用（user-invocable: false）'), '仅模型技能详情弹窗必须展示仅模型调用文案');
+const modelOnlyDetailTokensVNode = findVNode(renderedModelOnlyModal, n => n.props && n.props.className === 'dssm-detail-tokens');
+assert.ok(modelOnlyDetailTokensVNode, '仅模型技能详情弹窗必须装配 .dssm-detail-tokens');
+const modelOnlyDetailTokenTexts = extractText(modelOnlyDetailTokensVNode).join(' ');
+assert.ok(modelOnlyDetailTokenTexts.includes('随技能目录常驻系统提示词') && !modelOnlyDetailTokenTexts.includes('不随技能目录常驻系统提示词'), '仅模型技能详情弹窗仍应使用默认常驻系统提示词 token 口径');
 
 // 8. 验证 CSS 样式包含徽标定义与详情策略定义
 assert.match(source, /\.dssm-invocation-badge\{/, 'CSS 样式中必须定义 .dssm-invocation-badge');
