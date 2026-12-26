@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.26] - 2026-12-26
+
+### Fix Invocation Display for Model-Only Skills
+
+- **Show accurate invocation policy in skill details**: when a skill sets `user-invocable: false` in `SKILL.md` (callable automatically by the model but excluded from `/` manual invocation), **Skill details → Invocation** now correctly displays **Model only (user-invocable: false)** (Chinese: `仅模型调用（user-invocable: false）`; Russian: `Только для модели (user-invocable: false)`) instead of **Model + Manual** (#126, thanks @gufifbdb).
+- **Keep list presentation and token estimates consistent**: list rows stay clean without adding extra badges, and enabled model-only skills continue to use the standard system-prompt token tooltip and summary count because they remain visible in the model catalog.
+
 ## [1.5.25] - 2026-12-25
 
 ### Single-Skill ClawHub Updates & Unknown Version Reconciliation
