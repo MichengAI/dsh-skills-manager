@@ -1,6 +1,8 @@
 // 分类嵌在每个来源里；浏览下拉包含空工作区，写入目标仍需单独点选。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createElement as realCreateElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 let definition, component, cursor = 0, state = [];
 const effects = [], outerState = [];
@@ -468,6 +470,337 @@ try {
   assert.equal(moveUpCall.body.id, "cat-a");
   assert.equal(moveUpCall.body.targetId, "cat-b");
   assert.equal(moveUpCall.body.position, "before");
+
+  // Issue #116: 只读 DOM data-* 语义属性（默认来源 / 分类 / 仓库分组 / 项目工作区 / 详情弹窗 / 空值边界）
+  {
+    let attrOuterState = [], attrInnerState = [], attrMountedKey, attrEffects = [], attrCursor = 0, attrStore = attrOuterState, attrComponent, attrTree;
+    const attrReact = {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter((child) => child != null && typeof child !== "boolean") }),
+      useState(initial) { const index = attrCursor++, store = attrStore; if (!(index in store)) store[index] = initial; return [store[index], (next) => { store[index] = typeof next === "function" ? next(store[index]) : next; }]; },
+      useRef(value) { const index = attrCursor++; return attrStore[index] || (attrStore[index] = { current: value }); },
+      useEffect(effect) { const index = attrCursor++; if (!(index in attrStore)) { attrStore[index] = true; attrEffects.push(effect); } },
+      useLayoutEffect() { attrCursor++; },
+      forwardRef(renderFn) { return renderFn; },
+      createContext() { return { Provider() {}, Consumer() {} }; },
+      useMemo(fn) { return fn(); }, useCallback(fn) { return fn; }, useContext() { return {}; }, useId() { return "attr-id"; }, memo(c) { return c; },
+      Fragment: Symbol.for("react.fragment"), version: "18.3.1",
+      Children: { map(c, fn) { return [].concat(c ?? []).filter((x) => x != null).map(fn); }, forEach() {}, count: () => 0, toArray: (c) => [].concat(c ?? []), only: (c) => c },
+      isValidElement: (v) => !!v && typeof v === "object", cloneElement: (e) => e, createRef: () => ({ current: null }),
+      Component: class { constructor(props) { this.props = props; } }, PureComponent: class { constructor(props) { this.props = props; } },
+    };
+    const attrGlobalData = {
+      writeDestinations: [{ key: "dsh", path: "C:/u/.dsh/skills", label: "DSH", available: true }],
+      projects: [], trash: [], warnings: [],
+      roots: [
+        {
+          key: "dsh",
+          mutable: true,
+          path: "C:/u/.dsh/skills",
+          categories: [{ id: "work", name: "工作" }],
+          skills: [
+            skill("canonical-kept", {
+              declaredName: "显示别名 Kept",
+              path: "C:/u/.dsh/skills/canonical-kept/SKILL.md",
+              categoryId: "work",
+              provenance: { kind: "install", repo: "team/tool", identity: "github:team/tool", url: "https://github.com/team/tool", category: "docs", path: "docs/canonical-kept" },
+            }),
+            skill("flat-dsh", {
+              path: "C:/u/.dsh/skills/flat-dsh/SKILL.md",
+            }),
+          ],
+        },
+        {
+          key: "empty-root",
+          exists: true,
+          mutable: false,
+          toggleable: true,
+          enabled: true,
+          path: "",
+          categories: [],
+          skills: [
+            skill("missing-path-skill"),
+            skill("empty-path-skill", { path: "" }),
+          ],
+        },
+      ],
+    };
+    const attrWorkspaces = [
+      { name: "alpha", path: "D:/work/alpha", projectRoot: "D:/work/alpha", registeredPaths: ["D:/work/alpha"], available: true, skillCount: 1 },
+    ];
+    const attrWorkspaceDetails = {
+      "D:/work/alpha": {
+        warnings: [],
+        roots: [
+          {
+            key: "project-dsh:a",
+            scope: "project",
+            kind: "project-dsh",
+            localeKey: "projectDsh",
+            mutable: true,
+            path: "D:/work/alpha/.dsh/skills",
+            projectRoot: "D:/work/alpha",
+            categories: [],
+            skills: [
+              skill("proj-canonical", {
+                declaredName: "项目显示别名 Alpha",
+                path: "D:/work/alpha/.dsh/skills/proj-canonical/SKILL.md",
+                provenance: { kind: "install", repo: "team/proj-repo", identity: "github:team/proj-repo", url: "https://github.com/team/proj-repo", category: "core", path: "core/proj-canonical" },
+              }),
+            ],
+          },
+        ],
+      },
+    };
+    let nextDetailResponse = {
+      root: "dsh",
+      name: "canonical-kept",
+      declaredName: "显示别名 Kept",
+      description: "DESC",
+      path: "C:/u/.dsh/skills/canonical-kept/SKILL.md",
+      body: "# Kept",
+      diagnostics: [],
+    };
+    const prevAttrFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options = {}) => {
+      const body = options.body ? JSON.parse(options.body) : undefined;
+      const path = String(url).replace("/api/michengai/dsh-skills-manager", "");
+      if (path === "/detail" && nextDetailResponse instanceof Error) {
+        return { ok: false, json: async () => ({ ok: false, error: nextDetailResponse.message }) };
+      }
+      const data = path === "/state"
+        ? attrGlobalData
+        : path === "/workspaces"
+          ? { items: attrWorkspaces }
+          : path === "/workspace-skills"
+            ? attrWorkspaceDetails[body.workspace]
+            : path === "/detail"
+              ? nextDetailResponse
+              : { name: body?.name || "ok" };
+      return { ok: true, json: async () => ({ ok: true, data }) };
+    };
+    try {
+    const attrClient = definition.factory((id) => {
+      if (id === "react") return attrReact;
+      if (id === "react/jsx-runtime") return { jsx: attrReact.createElement, jsxs: attrReact.createElement, Fragment: attrReact.Fragment };
+      if (id.startsWith("react-dom")) return { createPortal: (node) => node };
+      if (id === "@deepseek-ai/dsh-client-ui-primitives") {
+        const Input = (props) => attrReact.createElement("span", { className: props.className }, attrReact.createElement("input", props));
+        Input.TextArea = (props) => attrReact.createElement("textarea", props);
+        return {
+          Button: (props) => attrReact.createElement("button", props, props.children),
+          Checkbox: (props) => attrReact.createElement("label", { className: props.className }, attrReact.createElement("input", { type: "checkbox", checked: props.checked }), attrReact.createElement("span", null, props.label)),
+          Input,
+          Modal: (props) => props.open ? attrReact.createElement("div", { role: "dialog", title: props.title }, props.children, props.footer) : null,
+          Menu: (props) => attrReact.createElement("div", { "data-menu-open": props.open }, props.anchor, props.open ? props.items?.map(it => attrReact.createElement("button", { key: it.id, onClick: () => props.onSelect(it.id) }, it.label)) : null),
+          Switch: (props) => attrReact.createElement("button", { type: "button", role: "switch", "aria-checked": props.checked, "aria-label": props.label, disabled: props.disabled, onClick: () => props.onChange?.(!props.checked) }),
+        };
+      }
+      throw new Error("unexpected require: " + id);
+    });
+    attrClient.apply({ effect() {}, slots: { inject(name, fn) { fn(); }, register(options, fn) { attrComponent = fn; } } });
+    const attrT = (key, params = {}) => (attrClient.DICT.zh[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? "{" + name + "}"));
+    const attrRender = () => {
+      attrStore = attrOuterState; attrCursor = 0;
+      const view = attrComponent({ t: attrT, useSessions: (selector) => selector({ current: undefined }) });
+      if (attrMountedKey !== view.props.key) { attrMountedKey = view.props.key; attrInnerState = []; }
+      attrStore = attrInnerState; attrCursor = 0; attrTree = view.type(view.props);
+    };
+    const attrNodes = (node = attrTree) => {
+      if (!node || typeof node !== "object" || Array.isArray(node)) return [];
+      if (typeof node.type === "function" && Array.isArray(node.props?.options) && node.props.label && node.props.onChange && !node.props.action) {
+        return [{
+          type: "select-fixture",
+          props: {
+            "aria-label": node.props.ariaLabel || node.props.label,
+            label: node.props.label,
+            options: node.props.options,
+            disabled: node.props.disabled,
+            onChange: (event) => node.props.onChange(event?.target ? event.target.value : event),
+          },
+          children: [],
+        }];
+      }
+      if (typeof node.type === "function" && node.props?.action) {
+        return [{
+          type: "action-button-fixture",
+          props: {
+            "aria-label": node.props.ariaLabel || node.props.label,
+            title: node.props.label,
+            disabled: node.props.disabled,
+            options: node.props.options,
+            onChange: (event) => node.props.onChange(event?.target ? event.target.value : event),
+          },
+          children: [],
+        }];
+      }
+      if (node.type?.name === "SkillSwitch" || node.type?.name === "Switch" || node.props?.closeLabel || (typeof node.type === "function" && node.props && "on" in node.props && typeof node.props.label === "string")) return attrNodes(node.type({ ...node.props, children: node.children }));
+      const nested = linkedNodes(node.children);
+      if (typeof node.type === "function") {
+        for (const key of ["header", "extra", "actions", "title", "description"]) linkedNodes(node.props?.[key], nested);
+        if (Array.isArray(node.props?.items)) node.props.items.forEach((item) => { linkedNodes(item?.label, nested); linkedNodes(item?.extra, nested); linkedNodes(item?.children, nested); });
+      }
+      return [node, ...nested.flatMap((child) => attrNodes(child))];
+    };
+    const attrSettle = async () => { attrRender(); attrEffects.splice(0).forEach((effect) => effect()); await tick(); await tick(); attrRender(); };
+    const attrSources = () => attrNodes().filter((node) => node.props.className === "dssm-source");
+    const attrExpandAll = () => {
+      for (let round = 0; round < 4; round++) {
+        let clicked = false;
+        for (const btn of attrNodes().filter((node) => (node.props.className === "dssm-source-toggle" || node.props.className === "dssm-cat-main") && node.props["aria-expanded"] !== true)) {
+          btn.props.onClick();
+          clicked = true;
+        }
+        attrRender();
+        if (!clicked) break;
+      }
+    };
+    const dataAttrsHtml = (node) => {
+      const dataProps = {};
+      for (const [k, v] of Object.entries(node.props)) {
+        if (k.startsWith("data-")) dataProps[k] = v;
+      }
+      return renderToStaticMarkup(realCreateElement(node.type, dataProps));
+    };
+    const assertSourceAndRows = (labelPrefix) => {
+      const dshSrc = attrSources().find((node) => node.props["data-source-key"] === "dsh");
+      assert.ok(dshSrc, `${labelPrefix}: 应找到 dsh 来源容器`);
+      assert.equal(dshSrc.props["data-source-path"], "C:/u/.dsh/skills", `${labelPrefix}: dsh 来源应输出 data-source-path`);
+      const keptRow = attrNodes(dshSrc).find((node) => node.props.className === "dssm-skill-row" && textOf(node).includes("显示别名 Kept"));
+      assert.ok(keptRow, `${labelPrefix}: 应找到显示别名为“显示别名 Kept”的技能行`);
+      assert.equal(keptRow.props["data-skill-name"], "canonical-kept", `${labelPrefix}: data-skill-name 必须取规范名而非 declaredName`);
+      assert.equal(keptRow.props["data-source-key"], "dsh", `${labelPrefix}: 技能行应输出 data-source-key`);
+      assert.equal(keptRow.props["data-skill-path"], "C:/u/.dsh/skills/canonical-kept/SKILL.md", `${labelPrefix}: 技能行应输出 data-skill-path`);
+
+      const emptyRootSrc = attrSources().find((node) => node.props["data-source-key"] === "empty-root");
+      assert.ok(emptyRootSrc, `${labelPrefix}: 应找到 empty-root 来源容器`);
+      assert.equal(emptyRootSrc.props["data-source-path"], undefined, `${labelPrefix}: root.path 为空时 data-source-path 应为 undefined`);
+      assert.equal(dataAttrsHtml(emptyRootSrc).includes("data-source-path="), false, `${labelPrefix}: root.path 为空时 HTML 不应输出 data-source-path`);
+
+      const emptyRootRows = attrNodes(emptyRootSrc).filter((node) => node.props.className === "dssm-skill-row");
+      const missingRow = emptyRootRows.find((node) => textOf(node).includes("missing-path-skill"));
+      const emptyPathRow = emptyRootRows.find((node) => textOf(node).includes("empty-path-skill"));
+      assert.ok(missingRow && emptyPathRow, `${labelPrefix}: 应找到缺失/空路径边界技能行`);
+      assert.equal(missingRow.props["data-skill-name"], "missing-path-skill");
+      assert.equal(missingRow.props["data-source-key"], "empty-root");
+      assert.equal(missingRow.props["data-skill-path"], undefined, `${labelPrefix}: skill.path 缺失时应为 undefined`);
+      assert.equal(dataAttrsHtml(missingRow).includes("data-skill-path="), false, `${labelPrefix}: skill.path 缺失时 HTML 不应输出 data-skill-path`);
+      assert.equal(emptyPathRow.props["data-skill-name"], "empty-path-skill");
+      assert.equal(emptyPathRow.props["data-source-key"], "empty-root");
+      assert.equal(emptyPathRow.props["data-skill-path"], undefined, `${labelPrefix}: skill.path 为空时应为 undefined`);
+      assert.equal(dataAttrsHtml(emptyPathRow).includes("data-skill-path="), false, `${labelPrefix}: skill.path 为空时 HTML 不应输出 data-skill-path`);
+      return keptRow;
+    };
+
+    // 1. 默认来源视图与分类视图
+    await attrSettle();
+    attrExpandAll();
+    const keptRowDefault = assertSourceAndRows("默认来源与分类视图");
+
+    // 2. 详情弹窗 .dssm-detail（正常值 + 空字符串 + 缺失边界）
+    const openKeptDetail = async () => {
+      const moreBtn = attrNodes(keptRowDefault).find((node) => node.type === "action-button-fixture" && node.props["aria-label"] === attrT("btn.more"));
+      assert.ok(moreBtn, "技能行应有更多操作菜单");
+      moreBtn.props.onChange("detail");
+      await tick(); await tick(); attrRender();
+      const detailNode = attrNodes().find((node) => node.props.className === "dssm-detail");
+      assert.ok(detailNode, "应渲染 .dssm-detail 详情容器");
+      return detailNode;
+    };
+    const detailFull = await openKeptDetail();
+    assert.equal(detailFull.props["data-skill-name"], "canonical-kept", "详情弹窗 data-skill-name 必须取规范名而非 declaredName");
+    assert.equal(detailFull.props["data-source-key"], "dsh", "详情弹窗应输出 data-source-key");
+    assert.equal(detailFull.props["data-skill-path"], "C:/u/.dsh/skills/canonical-kept/SKILL.md", "详情弹窗应输出 data-skill-path");
+    attrNodes().find((node) => node.props.onClose)?.props.onClose();
+    attrRender();
+
+    nextDetailResponse = { root: "", name: "canonical-kept", declaredName: "显示别名 Kept", description: "DESC", path: "", body: "# Kept", diagnostics: [] };
+    const detailEmpty = await openKeptDetail();
+    assert.equal(detailEmpty.props["data-skill-name"], "canonical-kept");
+    assert.equal(detailEmpty.props["data-source-key"], undefined, "detail.root 为空字符串时应为 undefined");
+    assert.equal(detailEmpty.props["data-skill-path"], undefined, "detail.path 为空字符串时应为 undefined");
+    const detailEmptyHtml = dataAttrsHtml(detailEmpty);
+    assert.equal(detailEmptyHtml.includes("data-source-key="), false, "detail.root 为空时 HTML 不应输出 data-source-key");
+    assert.equal(detailEmptyHtml.includes("data-skill-path="), false, "detail.path 为空时 HTML 不应输出 data-skill-path");
+    attrNodes().find((node) => node.props.onClose)?.props.onClose();
+    attrRender();
+
+    nextDetailResponse = { name: "canonical-kept", declaredName: "显示别名 Kept", description: "DESC", body: "# Kept", diagnostics: [] };
+    const detailMissing = await openKeptDetail();
+    assert.equal(detailMissing.props["data-skill-name"], "canonical-kept");
+    assert.equal(detailMissing.props["data-source-key"], undefined, "detail.root 缺失时应为 undefined");
+    assert.equal(detailMissing.props["data-skill-path"], undefined, "detail.path 缺失时应为 undefined");
+    const detailMissingHtml = dataAttrsHtml(detailMissing);
+    assert.equal(detailMissingHtml.includes("data-source-key="), false, "detail.root 缺失时 HTML 不应输出 data-source-key");
+    assert.equal(detailMissingHtml.includes("data-skill-path="), false, "detail.path 缺失时 HTML 不应输出 data-skill-path");
+    attrNodes().find((node) => node.props.onClose)?.props.onClose();
+    attrRender();
+
+    // 3. 仓库分组视图（filters.group === "repo"）
+    const statusSelect = attrNodes().find((node) => node.props["aria-label"] === attrT("filter.status"));
+    assert.ok(statusSelect, "应找到调用状态/分组下拉");
+    statusSelect.props.onChange("group:repo");
+    attrRender();
+    attrExpandAll();
+    assert.ok(attrNodes().some((node) => String(node.props.className || "").includes("dssm-provenance")), "切换后应渲染仓库分组视图");
+    assertSourceAndRows("仓库分组视图");
+
+    // 4. 项目工作区视图（仓库分组与默认视图）
+    const attrTabs = attrNodes().find((node) => node.props?.className === "dssm-scope-tabs" && Array.isArray(node.props.items));
+    attrTabs.props.onChange(attrTabs.props.items.find((item) => hasTabLabel(item.label, "项目技能")).value);
+    await attrSettle();
+    attrExpandAll();
+    const checkProjectAttrs = (labelPrefix) => {
+      const projSrc = attrSources().find((node) => node.props["data-source-key"] === "project-dsh:a");
+      assert.ok(projSrc, `${labelPrefix}: 应找到项目来源容器`);
+      assert.equal(projSrc.props["data-source-path"], "D:/work/alpha/.dsh/skills", `${labelPrefix}: 项目来源应输出 data-source-path`);
+      const projRow = attrNodes(projSrc).find((node) => node.props.className === "dssm-skill-row" && textOf(node).includes("项目显示别名 Alpha"));
+      assert.ok(projRow, `${labelPrefix}: 应找到项目技能行`);
+      assert.equal(projRow.props["data-skill-name"], "proj-canonical", `${labelPrefix}: 项目技能行 data-skill-name 必须取规范名`);
+      assert.equal(projRow.props["data-source-key"], "project-dsh:a", `${labelPrefix}: 项目技能行应输出 data-source-key`);
+      assert.equal(projRow.props["data-skill-path"], "D:/work/alpha/.dsh/skills/proj-canonical/SKILL.md", `${labelPrefix}: 项目技能行应输出 data-skill-path`);
+    };
+    checkProjectAttrs("项目工作区-仓库分组视图");
+    const projStatusSelect = attrNodes().find((node) => node.props["aria-label"] === attrT("filter.status"));
+    projStatusSelect.props.onChange("group:");
+    attrRender();
+    attrExpandAll();
+    checkProjectAttrs("项目工作区-默认视图");
+
+    // 项目工作区详情弹窗 .dssm-detail
+    nextDetailResponse = {
+      root: "project-dsh:a",
+      name: "proj-canonical",
+      declaredName: "项目显示别名 Alpha",
+      description: "PROJ",
+      path: "D:/work/alpha/.dsh/skills/proj-canonical/SKILL.md",
+      body: "# Proj",
+      diagnostics: [],
+    };
+    const projSrcForDetail = attrSources().find((node) => node.props["data-source-key"] === "project-dsh:a");
+    const projRowForDetail = attrNodes(projSrcForDetail).find((node) => node.props.className === "dssm-skill-row" && textOf(node).includes("项目显示别名 Alpha"));
+    const projMoreBtn = attrNodes(projRowForDetail).find((node) => node.type === "action-button-fixture" && node.props["aria-label"] === attrT("btn.more"));
+    assert.ok(projMoreBtn, "项目技能行应有更多操作菜单");
+    projMoreBtn.props.onChange("detail");
+    await tick(); await tick(); attrRender();
+    const projDetail = attrNodes().find((node) => node.props.className === "dssm-detail");
+    assert.ok(projDetail, "项目工作区应渲染 .dssm-detail 详情容器");
+    assert.equal(projDetail.props["data-skill-name"], "proj-canonical", "项目详情弹窗 data-skill-name 必须取规范名");
+    assert.equal(projDetail.props["data-source-key"], "project-dsh:a", "项目详情弹窗应输出 project-dsh:a");
+    assert.equal(projDetail.props["data-skill-path"], "D:/work/alpha/.dsh/skills/proj-canonical/SKILL.md", "项目详情弹窗应输出真实 SKILL.md 路径");
+    attrNodes().find((node) => node.props.onClose)?.props.onClose();
+    attrRender();
+
+    // 详情请求失败态不得渲染 .dssm-detail
+    nextDetailResponse = new Error("detail failed");
+    projMoreBtn.props.onChange("detail");
+    await tick(); await tick(); attrRender();
+    assert.equal(attrNodes().find((node) => node.props.className === "dssm-detail"), undefined, "详情请求失败时不应渲染 .dssm-detail");
+    attrNodes().find((node) => node.props.onClose)?.props.onClose();
+    attrRender();
+    } finally {
+      globalThis.fetch = prevAttrFetch;
+    }
+  }
 
   console.log("categories ui ok");
 } finally { globalThis.fetch = originalFetch; }
