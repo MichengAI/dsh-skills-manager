@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.29] - 2026-12-27
+
+### DeepSeek Harness 0.4.0-rc.1 Compatibility
+
+- **Verified compatibility with DeepSeek Harness `0.4.0-rc.1`**: Skills Manager now officially supports `0.4.0-rc.1` while preserving full backward compatibility across `0.2.2-rc.1`, `0.2.2-rc.5`, `0.3.0-rc.1` through `0.3.0-rc.5`, `0.4.0-alpha.1`, and `0.4.0-alpha.2`.
+- **Updated support matrix and documentation**: localized README compatibility badges and tested-host notes have been updated to include `0.4.0-rc.1`.
+
 ## [1.5.28] - 2026-12-26
 
 ### DeepSeek Harness 0.4.0-alpha.2 Compatibility
