@@ -11,9 +11,10 @@ const CORDIS_PINS = Object.freeze({
   "0.4.0-alpha.1": "4.2.2-alpha.3",
   "0.4.0-alpha.2": "4.2.2-alpha.4",
   "0.4.0-rc.1": "4.3.0",
+  "0.4.0-rc.2": "4.3.0",
 });
 const CORDIS_PLUGIN_PINS = Object.freeze({
-  // 只保留里程碑宿主用到的 Cordis 线：4.1.0（0.2.2 代）、4.2.0（0.3.0-rc.1/rc.2）、4.2.1（0.3.0-rc.3~rc.5）、4.2.2-alpha.3（0.4.0-alpha.1）、4.2.2-alpha.4（0.4.0-alpha.2）、4.3.0（0.4.0-rc.1）。
+  // 只保留里程碑宿主用到的 Cordis 线：4.1.0（0.2.2 代）、4.2.0（0.3.0-rc.1/rc.2）、4.2.1（0.3.0-rc.3~rc.5）、4.2.2-alpha.3（0.4.0-alpha.1）、4.2.2-alpha.4（0.4.0-alpha.2）、4.3.0（0.4.0-rc.1/rc.2）。
   "4.1.0": {
     "@deepseek-ai/cordis-plugin-group": "1.1.0",
     "@deepseek-ai/cordis-plugin-hmr": "1.1.0",
